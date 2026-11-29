@@ -218,7 +218,7 @@ def combine_all(folder_path: str, prefix: str = "", order: str = "nl_first",
     """
     For every image, merge its .nl and .tags sidecars into the training .txt file.
 
-    When apply_anchors is True and the folder has an animaforge_characters.json, each image's
+    When apply_anchors is True and the folder has an loraforge_characters.json, each image's
     explicitly-assigned character tokens and the dataset @-style anchor are forced into the tag
     portion (deterministic safety net, independent of the LLM pass). Harmless no-op otherwise.
 
@@ -236,7 +236,7 @@ def combine_all(folder_path: str, prefix: str = "", order: str = "nl_first",
     An image with neither sidecar has no caption body to rebuild from, so the only .txt this
     could produce is `prefix, lead` — the trigger word and the character token. That is never
     worth overwriting a .txt the user already has, because for captions authored outside
-    AnimaForge the .txt IS the original. Such images are skipped (not counted as written). An
+    LoRA Forge the .txt IS the original. Such images are skipped (not counted as written). An
     absent or blank .txt holds nothing to lose, so it is still filled in.
 
     Returns (written_count, error_count).

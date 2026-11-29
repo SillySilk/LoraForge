@@ -314,3 +314,32 @@ def test_prepare_sample_args_flattens_multiline_prompt(tmp_path):
     a.prepare_sample_args(str(tmp_path), "lr", prompts=["line one.\nline two."], force=True)
     lines = (tmp_path / "configs" / "lr_sample.txt").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 1 and lines[0].startswith("line one. line two. --d ")
+
+
+def test_rename_chain_brings_animaforge_store_into_lora_forge(tmp_path):
+    # The AnimaForge -> LoRA Forge rename must carry every saved setting over.
+    import core.settings as S
+    anima = QSettings(str(tmp_path / "anima.ini"), QSettings.IniFormat)
+    pony = QSettings(str(tmp_path / "pony.ini"), QSettings.IniFormat)
+    new = QSettings(str(tmp_path / "new.ini"), QSettings.IniFormat)
+    anima.setValue("describe_cache_dir", "D:/models/JoyCaption")
+    anima.sync()
+    S._migrate_chain([(anima, "_migrated_from_animaforge"), (pony, "_migrated_from_pony")], new)
+    assert new.value("describe_cache_dir") == "D:/models/JoyCaption"
+
+
+def test_rename_chain_still_reaches_the_oldest_store(tmp_path):
+    # A user who only ever had the PonyExpress store (no AnimaForge one) keeps it too.
+    import core.settings as S
+    anima = QSettings(str(tmp_path / "anima.ini"), QSettings.IniFormat)
+    pony = QSettings(str(tmp_path / "pony.ini"), QSettings.IniFormat)
+    new = QSettings(str(tmp_path / "new.ini"), QSettings.IniFormat)
+    pony.setValue("dit_path", "P")
+    pony.sync()
+    S._migrate_chain([(anima, "_migrated_from_animaforge"), (pony, "_migrated_from_pony")], new)
+    assert new.value("dit_path") == "P"
+
+
+def test_store_names_are_lora_forge():
+    import core.settings as S
+    assert (S.SETTINGS_ORG, S.SETTINGS_APP) == ("LoRA Forge", "LoRA Forge")

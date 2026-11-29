@@ -1,4 +1,4 @@
-# AnimaForge GUI dependencies. The FULL stack (torch+cu126, the editable
+# LoRA Forge GUI dependencies. The FULL stack (torch+cu126, the editable
 # sd-scripts library, onnxruntime-gpu) is installed by scripts/bootstrap.py
 # via install.bat — see the README. This file alone is NOT enough to run training.
 PySide6>=6.6.0

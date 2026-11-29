@@ -1,4 +1,4 @@
-"""Hard filename naming convention for AnimaForge datasets (v2).
+"""Hard filename naming convention for LoRA Forge datasets (v2).
 
 A file stem is `NAME_SERIAL_CATEGORY`: three underscore-separated fields. The underscore is
 structural and never appears inside a field.
@@ -149,7 +149,7 @@ def rename_image(folder, old_name: str, new_name: str) -> str:
 
 
 def write_characters_from_names(folder, image_names):
-    """Write animaforge_characters.json roster+assignments from the filenames (the source of
+    """Write loraforge_characters.json roster+assignments from the filenames (the source of
     truth for captioning). Preserves the existing style_anchor."""
     from core import characters as ch
     tokens, assignments = assignments_from_names(image_names)

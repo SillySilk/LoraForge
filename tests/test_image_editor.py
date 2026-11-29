@@ -68,7 +68,7 @@ def test_sidecar_editors_load_and_save(tmp_path: Path):
 
 
 def test_sidecar_flush_never_creates_missing_files(tmp_path: Path):
-    # A dataset captioned outside AnimaForge has no sidecars — flushing empty
+    # A dataset captioned outside LoRA Forge has no sidecars — flushing empty
     # editors must not litter it with empty .tags/.nl files.
     items = _items(tmp_path, 1)
     dlg = ImageEditorDialog(items, 0, C.DatasetCharacters())

@@ -470,7 +470,7 @@ class TrainTab(QWidget):
         import toml
         from core.config_generator import DATASET_PREFIX
         self._ensure_sample_prompts()
-        scratch = tempfile.mkdtemp(prefix="animaforge-config-")
+        scratch = tempfile.mkdtemp(prefix="loraforge-config-")
         try:
             main_cfg, dataset_cfg = generate_configs(**self._kohya_config_kwargs(scratch))
             flat = config_overrides.flatten(toml.load(main_cfg))
@@ -1935,7 +1935,7 @@ class TrainTab(QWidget):
             lambda ok, r=run, m=more: self._on_added_captioned(ok, r, m))
         self._add_runner = runner
         self._log_edit.clear()
-        self._on_log_line(f"[Lora Forge] Captioning the new pictures in {folder}…")
+        self._on_log_line(f"[LoRA Forge] Captioning the new pictures in {folder}…")
         self._rp(kind="phase", label="Captioning new pictures…")
         if not runner.start(job):
             self._add_runner = None
@@ -2340,7 +2340,7 @@ class TrainTab(QWidget):
 
         self._log_edit.clear()
         for w in self._moss_warnings:
-            self._on_log_line(f"[Lora Forge] {w}")
+            self._on_log_line(f"[LoRA Forge] {w}")
         params = self._training_params
         total = params.get("total_steps", 3000)
         self._rp(kind="progress", step=0, total=total)
@@ -2569,7 +2569,7 @@ class TrainTab(QWidget):
                 self._session.cancel()
                 return
             self._trainer.stop()
-            self._on_log_line("[Lora Forge] Training stopped by user.")
+            self._on_log_line("[LoRA Forge] Training stopped by user.")
             self._on_training_finished(False)
 
     def _toggle_pause(self):
@@ -2586,8 +2586,8 @@ class TrainTab(QWidget):
                 self.status_message.emit("Couldn't pause — the run isn't in its training stage.")
             return
         self._set_paused(want)
-        self._on_log_line("[Lora Forge] Training paused." if want
-                          else "[Lora Forge] Training resumed.")
+        self._on_log_line("[LoRA Forge] Training paused." if want
+                          else "[LoRA Forge] Training resumed.")
         self.status_message.emit("Training paused — GPU memory stays reserved."
                                  if want else "Training resumed.")
 
@@ -2911,7 +2911,7 @@ class TrainTab(QWidget):
         from core.af_log import RunLog
         from core.version import __version__
         self._run_log = RunLog()
-        self._run_log.open(f"Lora Forge v{__version__} — training run started")
+        self._run_log.open(f"LoRA Forge v{__version__} — training run started")
         self.status_message.emit("Training started…")
         self.refresh_past_runs()
         self._last_preview = []
@@ -2956,8 +2956,8 @@ class TrainTab(QWidget):
             run_log = getattr(self, "_run_log", None)
             if run_log is not None:
                 self._log_edit.append(
-                    f"\n[Lora Forge] Full log of this run saved to {run_log.path}"
-                    "\n[Lora Forge] Attach that file when reporting a problem — it "
+                    f"\n[LoRA Forge] Full log of this run saved to {run_log.path}"
+                    "\n[LoRA Forge] Attach that file when reporting a problem — it "
                     "holds the launch command and the error above."
                 )
             # A state was just written before the process exited. Surface it and
@@ -3119,7 +3119,7 @@ class TrainTab(QWidget):
             # to be called, so it is called by the name the user already typed.
             # (Forge It names it before captioning, so the captions carry it too.)
             self._trigger_word = trigger_from_lora_name(self._lora_name_edit.text())
-            notes.append(f"[Lora Forge] No trigger word set — using {self._trigger_word!r}.")
+            notes.append(f"[LoRA Forge] No trigger word set — using {self._trigger_word!r}.")
         if not self._check_empty_captions(interactive=confirm):
             return
         rd, msg = self.build_run_definition()
@@ -3151,13 +3151,13 @@ class TrainTab(QWidget):
             self._on_log_line(line)
         try:
             for advice in engine.advisories(rd.dataset_folder, rd.trigger_word):
-                self._on_log_line(f"[Lora Forge] {advice}")
+                self._on_log_line(f"[LoRA Forge] {advice}")
         except Exception as e:  # advice is optional; a failure here never blocks a run
-            self._on_log_line(f"[Lora Forge] Pre-run checks could not run: {e}")
+            self._on_log_line(f"[LoRA Forge] Pre-run checks could not run: {e}")
         try:
             started = session.start(params)    # a refusal arrives via failed()
         except Exception as e:
-            self._on_log_line(f"[Lora Forge] The run could not start: {e}")
+            self._on_log_line(f"[LoRA Forge] The run could not start: {e}")
             self._end_ot(False)
             return
         if started and self._session is session:
@@ -3202,20 +3202,20 @@ class TrainTab(QWidget):
             return
         self._ot_output = path
         for note in self._session.notes():
-            self._on_log_line(f"[Lora Forge] {note}")
-        self._on_log_line(f"[Lora Forge] Finished: {path}")
+            self._on_log_line(f"[LoRA Forge] {note}")
+        self._on_log_line(f"[LoRA Forge] Finished: {path}")
         self._end_ot(True)
 
     def _on_ot_failed(self, message: str):
         if self._session is None:
             return
-        self._on_log_line(f"[Lora Forge] {message}")
+        self._on_log_line(f"[LoRA Forge] {message}")
         self._end_ot(False)
 
     def _on_ot_canceled(self):
         if self._session is None:
             return
-        self._on_log_line("[Lora Forge] Training stopped by user.")
+        self._on_log_line("[LoRA Forge] Training stopped by user.")
         self._end_ot(False)
 
     def _samples_dir(self) -> str:

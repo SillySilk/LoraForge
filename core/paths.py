@@ -16,7 +16,7 @@ DEFAULT_OUTPUT_DIR = r"C:\AI\Apps\Output\Lora Forge"
 # Characters illegal in Windows filenames (plus path separators), collapsed to "_".
 _ILLEGAL = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
-# Files that mark a directory as an AnimaForge install root. Used to recognize
+# Files that mark a directory as a LoRA Forge install root. Used to recognize
 # settings that leaked from ANOTHER copy of the app (QSettings is machine-global,
 # so running two installs side by side shares one store — user feedback: a new
 # copy silently trained with the old copy's sd-scripts and output folder).
@@ -64,10 +64,10 @@ def from_portable(value: str, root: str | None = None) -> str:
 
 
 def in_other_install(path: str, root: str | None = None) -> bool:
-    """True when `path` sits inside a different AnimaForge install than `root`.
+    """True when `path` sits inside a different LoRA Forge install than `root`.
 
     Detected by walking the path's ancestors for the install marker files. Paths
-    under this install, or anywhere that isn't an AnimaForge install (a user's
+    under this install, or anywhere that isn't a LoRA Forge install (a user's
     own kohya clone, an external output drive), return False.
     """
     path = (path or "").strip()

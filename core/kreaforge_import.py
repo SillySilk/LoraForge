@@ -1,4 +1,4 @@
-"""One-time import of Krea Forge's settings and past runs into Anima Forge v3.
+"""One-time import of Krea Forge's settings and past runs into LoRA Forge v3.
 
 Krea Forge (the retired Krea 2 trainer) kept its own settings store and a run
 folder per LoRA under output/. On the first launch that finds a Krea Forge folder
@@ -37,7 +37,7 @@ def _bool(value) -> bool:
 
 
 def import_settings(src, dst) -> list:
-    """Copy SETTING_KEYS from Krea Forge's QSettings where Anima Forge has nothing."""
+    """Copy SETTING_KEYS from Krea Forge's QSettings where LoRA Forge has nothing."""
     copied = []
     for key in SETTING_KEYS:
         if not src.contains(key):

@@ -47,7 +47,7 @@ def install_flat_samples(onetrainer_root: str) -> bool:
     try:
         from modules.modelSampler.BaseModelSampler import BaseModelSampler
     except ImportError:
-        print("[animaforge] OneTrainer's sampler was not found; previews keep their "
+        print("[LoRA Forge] OneTrainer's sampler was not found; previews keep their "
               "per-prompt folders", flush=True)
         return False
     original = BaseModelSampler.save_sampler_output
@@ -65,7 +65,7 @@ def _clamp(optimizer, cap: float):
         d = float(group.get("d", 0.0))
         if d > cap:
             if not _announced:
-                print(f"[animaforge] Prodigy step size reached {d:.3e}; capped at "
+                print(f"[LoRA Forge] Prodigy step size reached {d:.3e}; capped at "
                       f"{cap:.3e}", flush=True)
                 _announced = True
             group["d"] = cap
@@ -80,7 +80,7 @@ def install_cap(cap: float) -> bool:
     try:
         import prodigyopt
     except ImportError:
-        print("[animaforge] prodigyopt is not installed here; no step-size cap applied",
+        print("[LoRA Forge] prodigyopt is not installed here; no step-size cap applied",
               flush=True)
         return False
     original = prodigyopt.Prodigy.step
@@ -91,7 +91,7 @@ def install_cap(cap: float) -> bool:
         return result
 
     prodigyopt.Prodigy.step = step
-    print(f"[animaforge] Prodigy step size capped at {cap:.3e}", flush=True)
+    print(f"[LoRA Forge] Prodigy step size capped at {cap:.3e}", flush=True)
     return True
 
 

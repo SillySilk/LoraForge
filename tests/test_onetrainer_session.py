@@ -641,7 +641,7 @@ def test_the_renders_output_is_kept_in_the_run_log(tmp_path, monkeypatch):
     s.start(_params(tmp_path))
     write_lora(_output_path(s))
     FakeProc.last.finished.emit(0, False)
-    FakeProc.last.line.emit("[animaforge] final previews written: 3")
+    FakeProc.last.line.emit("[LoRA Forge] final previews written: 3")
     FakeProc.last.finished.emit(0, False)
     log = (Path(s.run_dir()) / "trainer.log").read_text(encoding="utf-8")
     assert "final previews written: 3" in log

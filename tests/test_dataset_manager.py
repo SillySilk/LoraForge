@@ -103,7 +103,7 @@ def test_combine_all_missing_sidecar(tmp_path):
 def test_combine_all_never_destroys_a_txt_it_cannot_rebuild(tmp_path):
     """An image with NO .nl and NO .tags has no caption body to merge, so the only
     thing combine_all could write is `prefix, lead` — the trigger and the character
-    token. Writing that over a .txt the user brought in from outside AnimaForge
+    token. Writing that over a .txt the user brought in from outside LoRA Forge
     destroys the only copy. Leave it alone.
 
     Reported against v2.5: images renamed outside the app, captions already on disk

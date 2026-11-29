@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/SillySilk/LoraForge/civitai-assets/hero.png" alt="Lora Forge" width="100%">
+<img src="https://raw.githubusercontent.com/SillySilk/LoraForge/civitai-assets/hero.png" alt="LoRA Forge" width="100%">
 
-# Lora Forge
+# LoRA Forge
 
 ### A free, local, one-click LoRA trainer — hand-tuned for **Anima**, **Krea 2** and **MOSS-Image**
 
@@ -20,7 +20,7 @@ No subscriptions, no queues, no uploading your dataset to someone else's server.
 
 ---
 
-## ✨ Why Lora Forge
+## ✨ Why LoRA Forge
 
 It's **not** a general-purpose tool with every model bolted on. It supports a short list of models and tunes each one properly: pick **Anima**, **Krea 2** or **MOSS-Image** and the training config is **hand-tuned for that model**, so you get strong results without becoming a hyperparameter expert.
 
@@ -53,7 +53,7 @@ A true **one-click pipeline** — **Auto-Tag → Describe → Combine → Train*
 
 ## 🧩 Pairs with Animus Sorter
 
-Start clean: **[Animus Sorter](https://github.com/SillySilk/AnimusSorter)** sorts a pile of scraped images into subject bins and renames them `NAME_SERIAL_CATEGORY` — the exact convention Lora Forge reads to pre-fill **Name Cast** automatically. Sort and name once; Lora Forge carries it the rest of the way.
+Start clean: **[Animus Sorter](https://github.com/SillySilk/AnimusSorter)** sorts a pile of scraped images into subject bins and renames them `NAME_SERIAL_CATEGORY` — the exact convention LoRA Forge reads to pre-fill **Name Cast** automatically. Sort and name once; LoRA Forge carries it the rest of the way.
 
 ## ⚡ Quick start
 
@@ -86,10 +86,10 @@ launch.bat    :: start training
 
   From Hugging Face: [`circlestone-labs/Anima`](https://huggingface.co/circlestone-labs/Anima).
 - **MOSS-Image** — the MOSS-Image Base checkpoint, its text encoder and VAE, from [`OpenMOSS-Team/MOSS-Image-Base`](https://huggingface.co/OpenMOSS-Team/MOSS-Image-Base).
-- **Krea 2** — trains through a stock [OneTrainer](https://github.com/Nerogar/OneTrainer) install; the Setup tab points Lora Forge at it and fetches the Krea 2 Raw weights.
+- **Krea 2** — trains through a stock [OneTrainer](https://github.com/Nerogar/OneTrainer) install; the Setup tab points LoRA Forge at it and fetches the Krea 2 Raw weights.
 - First install downloads ~2.5 GB (a self-contained Python + PyTorch stack).
 
-> **Why NVIDIA-only? (no AMD on Windows)** — Lora Forge trains through PyTorch + Kohya's `sd-scripts`, and that stack only has a working GPU path on **NVIDIA/CUDA on Windows**. AMD's equivalent (ROCm) is **Linux-only** — there are no Windows ROCm builds of PyTorch — so there's no supported way to run the training backend on an AMD card under Windows. The only experimental option is **ZLUDA** (a CUDA-translation layer), but it's unproven for training workloads like this and would be fragile; **DirectML** exists but is too slow and incomplete for this kind of training. But I'll keep looking at it, and if I find a way to wire it in, I will.
+> **Why NVIDIA-only? (no AMD on Windows)** — LoRA Forge trains through PyTorch + Kohya's `sd-scripts`, and that stack only has a working GPU path on **NVIDIA/CUDA on Windows**. AMD's equivalent (ROCm) is **Linux-only** — there are no Windows ROCm builds of PyTorch — so there's no supported way to run the training backend on an AMD card under Windows. The only experimental option is **ZLUDA** (a CUDA-translation layer), but it's unproven for training workloads like this and would be fragile; **DirectML** exists but is too slow and incomplete for this kind of training. But I'll keep looking at it, and if I find a way to wire it in, I will.
 
 ## 💛 Free & open source
 

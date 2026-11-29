@@ -1,4 +1,4 @@
-"""Procedurally generate all Anima Forge UI art with Pillow. Idempotent.
+"""Procedurally generate all LoRA Forge UI art with Pillow. Idempotent.
 
 Run standalone:  python3.10\\python.exe scripts\\gen_assets.py
 """

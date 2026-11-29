@@ -1,6 +1,6 @@
-# AnimaForge — Technical Overview
+# LoRA Forge — Technical Overview
 
-> **Purpose of this document.** A self-contained briefing on what AnimaForge is, what it
+> **Purpose of this document.** A self-contained briefing on what LoRA Forge is, what it
 > does, how it is built, and where its boundaries are — written so another large language
 > model can hold the full context when you say *"I'm building for this training app."*
 > It reflects the current state of the codebase (post the AI-character-naming removal).
@@ -9,7 +9,7 @@
 
 ## 1. What it is, in one paragraph
 
-**AnimaForge** is a local, single-user **Windows desktop GUI** for training **LoRA
+**LoRA Forge** is a local, single-user **Windows desktop GUI** for training **LoRA
 adapters** for the **Anima** image-generation model. It is a focused front-end over Kohya
 **`sd-scripts`**: it takes a folder of training images, captions them (booru tags +
 natural-language description), computes sane training
@@ -20,7 +20,7 @@ flags are deliberately absent.
 
 It **consumes/produces LoRAs and serves training**; it is the *producer* side of a LoRA
 workflow. (For contrast, the sibling project *ForgeTale* is a fiction-writing engine that
-*consumes* LoRA adapters at inference time. AnimaForge is the trainer.)
+*consumes* LoRA adapters at inference time. LoRA Forge is the trainer.)
 
 ---
 
@@ -76,7 +76,7 @@ testable functions and QProcess/QThread wrappers under `core/`; `ui/` is Qt view
 into them. Heavy ML work runs in **subprocesses**, not in the GUI process.
 
 ```
-AnimaForge/
+LoRA Forge/
 ├── main.py                 # entry point: high-DPI setup, builds MainWindow
 ├── install.bat / launch.bat
 ├── core/                   # pure logic + subprocess/thread wrappers (no Qt views)
@@ -191,7 +191,7 @@ serving and no network** — captioning is JoyCaption + WD14 locally, and the me
 
 ## 6. The filename naming convention (v2) — important seam
 
-Training captions are driven by filenames. AnimaForge enforces a hard convention:
+Training captions are driven by filenames. LoRA Forge enforces a hard convention:
 
 ```
 NAME_SERIAL_CATEGORY.ext
@@ -218,7 +218,7 @@ box remains for stragglers.
 **Design philosophy:** training image files are **disposable inputs** — they do not need to
 survive past training, so renaming/converting/bulk-rewriting them is fair game. The
 authoritative naming is expected to come from a **separate companion app** that renames a set
-to exact convention; AnimaForge's validator is the safety-net.
+to exact convention; LoRA Forge's validator is the safety-net.
 
 ---
 
@@ -234,7 +234,7 @@ to exact convention; AnimaForge's validator is the safety-net.
   are intentionally absent.
 - **LLM-optional:** the full Tag → Describe → Combine → Train path needs no LLM.
 - **State is per-folder / per-run JSON:** the character roster
-  (`animaforge_characters.json`), sets, and run state are plain JSON co-located with their
+  (`loraforge_characters.json`), sets, and run state are plain JSON co-located with their
   data, not a central database.
 
 ---
@@ -250,7 +250,7 @@ to exact convention; AnimaForge's validator is the safety-net.
 
 ---
 
-## 9. Scope boundaries — what AnimaForge does NOT do
+## 9. Scope boundaries — what LoRA Forge does NOT do
 
 State these plainly so an assisting model doesn't assume capabilities that aren't there:
 
@@ -264,7 +264,7 @@ State these plainly so an assisting model doesn't assume capabilities that aren'
   AI character-naming feature, a vision-LLM caption "refine" pass, and AI-generated sample
   prompts. All of that is gone: character identity comes from **filenames** (the NAME field)
   and manual roster editing, captions are JoyCaption + WD14 merged mechanically, and sample
-  prompts are drawn verbatim from the dataset's own captions. AnimaForge no longer talks to
+  prompts are drawn verbatim from the dataset's own captions. LoRA Forge no longer talks to
   any local or remote LLM server.
 - It **does not manage the model files** — the three Anima files are user-supplied (it only
   helps locate them).

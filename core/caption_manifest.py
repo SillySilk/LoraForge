@@ -1,8 +1,8 @@
 """Caption progress, written into the dataset folder so the work travels with it.
 
-`<dataset>/.animaforge/progress.json` records what the sidecars cannot:
+`<dataset>/.loraforge/progress.json` records what the sidecars cannot:
 
-  * Provenance -- a .txt with no manifest entry was not written by AnimaForge.
+  * Provenance -- a .txt with no manifest entry was not written by LoRA Forge.
   * The settings the captions were built with (trigger, prefix, order, chain).
 
 Written at STAGE boundaries, not per image: per-image truth for tag/describe
@@ -17,9 +17,12 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+from core import legacy_names
 from core.dataset_manager import NL_EXT, TAGS_EXT
 
-MANIFEST_REL = Path(".animaforge") / "progress.json"
+MANIFEST_DIR = ".loraforge"
+LEGACY_MANIFEST_DIR = ".animaforge"   # pre-rename name, adopted on first touch
+MANIFEST_REL = Path(MANIFEST_DIR) / "progress.json"
 VERSION = 1
 
 # stage -> the sidecar that proves it ran. `combine` writes .txt.
@@ -34,7 +37,8 @@ def _path(folder: str):
     """
     if not folder:
         return None
-    return Path(folder) / MANIFEST_REL
+    base = legacy_names.adopt(Path(folder) / MANIFEST_DIR, Path(folder) / LEGACY_MANIFEST_DIR)
+    return base / MANIFEST_REL.name
 
 
 def load(folder: str) -> dict:

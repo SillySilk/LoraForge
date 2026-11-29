@@ -623,7 +623,7 @@ def test_batch_reports_a_safety_stop_as_done(tmp_path, monkeypatch):
     run = _caption_run(tmp_path, "ds0", captioned=True, save_last_n_epochs=2)
     runner.start([run])
     assert armed and armed[0][1] == run.lora_name and armed[0][2] == 2
-    runner._trainer.log_line.emit("[AnimaForge] Training blew up ... Shipped the epoch 4 snapshot instead.")
+    runner._trainer.log_line.emit("[LoRA Forge] Training blew up ... Shipped the epoch 4 snapshot instead.")
     runner._trainer.training_finished.emit(True)
     assert run.status == DONE
     assert any("epoch 4" in line for line in log)

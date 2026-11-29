@@ -6,7 +6,7 @@ so the rules below are unit-testable without a display.
 Why this exists: the old code passed an explicit `cache_dir` to every
 `from_pretrained` call, which overrides HF_HOME / HF_HUB_CACHE / the default
 ~/.cache/huggingface/hub. A user who already held the model in the standard hub
-cache (including via a directory junction) was invisible to AnimaForge, which
+cache (including via a directory junction) was invisible to LoRA Forge, which
 then tried to re-download ~17GB. `resolve_cache_dir` returning None is the fix:
 no cache_dir argument at all means Hugging Face looks where it normally does.
 """
@@ -108,7 +108,7 @@ def resolve_cache_dir(explicit: str, legacy_dir, repo_id: str):
     """Which cache_dir to pass to from_pretrained, or None to let HF decide.
 
     1. An explicit Setup override wins.
-    2. An existing AnimaForge/joycaption_model holding THIS model is reused, so
+    2. An existing joycaption_model folder in the app folder holding THIS model is reused, so
        upgrading users don't re-download what they already have.
     3. Otherwise None — HF_HOME / HF_HUB_CACHE / ~/.cache/huggingface/hub apply.
     """

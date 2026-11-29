@@ -773,7 +773,7 @@ class HomeTab(QWidget):
             "Free memory…", "Close the biggest other programs so the run has system "
             "memory. Lists them and asks first.", self.free_memory_requested.emit)
         menu.addSeparator()
-        action("⟳  Check for updates", "Check GitHub for a newer Lora Forge and update in place",
+        action("⟳  Check for updates", "Check GitHub for a newer LoRA Forge and update in place",
                self.update_check_requested.emit)
         action("Auto-detect models", "Find the model files in your Forge models folder",
                self.autodetect_requested.emit)
@@ -873,7 +873,7 @@ class HomeTab(QWidget):
         name = (self._name_edit.text() or "loraforge").strip() or "loraforge"
         path, _ = QFileDialog.getSaveFileName(
             self, "Save Project", f"{name}.forge.json",
-            "Lora Forge Project (*.forge.json *.json)")
+            "LoRA Forge Project (*.forge.json *.json)")
         if not path:
             return
         data = {
@@ -891,7 +891,7 @@ class HomeTab(QWidget):
     def _load_project(self):
         path, _ = QFileDialog.getOpenFileName(
             self, "Load Project", "",
-            "Lora Forge Project (*.forge.json *.json)")
+            "LoRA Forge Project (*.forge.json *.json)")
         if not path:
             return
         try:

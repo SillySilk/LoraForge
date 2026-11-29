@@ -1,5 +1,5 @@
 {
-  "name": "Lora Forge",
+  "name": "LoRA Forge",
   "tagline": "Train LoRAs for Anima, Krea 2 & MOSS-Image",
   "launch": "launch.bat",
   "image": "tile.png",

@@ -14,7 +14,7 @@ the env var cannot help. torch only reads USE_LIBUV in distributed/rendezvous.py
 and elastic/utils/distributed.py, neither of which is on that path.
 
 Anyone who ever ran `accelerate config` (every Kohya/sd-scripts guide says to) has
-such a file, and AnimaForge inherits it. Passing our own single-process config
+such a file, and LoRA Forge inherits it. Passing our own single-process config
 pins simple_launcher, which builds no TCPStore at all.
 """
 import sys

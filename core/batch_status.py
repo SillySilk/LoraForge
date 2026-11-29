@@ -2,7 +2,7 @@
 
 Mirrors a BatchRunner's signals into an atomically-rewritten JSON file so
 external tools (e.g. Comic Studio) can watch training progress. Nothing in
-AnimaForge reads this file — it is write-only here, and both the GUI batch
+LoRA Forge reads this file — it is write-only here, and both the GUI batch
 tab and the --run-batch headless runner emit it, so the two modes are
 indistinguishable to a watcher.
 

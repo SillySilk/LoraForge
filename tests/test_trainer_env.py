@@ -46,9 +46,9 @@ def test_defaults_read_the_real_environment_without_raising():
 from core.trainer import libuv_status
 
 
-def test_status_says_animaforge_set_it():
+def test_status_says_loraforge_set_it():
     s = libuv_status(existing={}, windows=True)
-    assert "USE_LIBUV=0" in s and "Lora Forge" in s
+    assert "USE_LIBUV=0" in s and "LoRA Forge" in s
 
 
 def test_status_calls_out_an_inherited_value_that_defeats_the_fix():
@@ -119,7 +119,7 @@ def test_status_reports_a_forced_override():
 
 def test_status_with_force_but_nothing_to_override_reads_normally():
     s = libuv_status(existing={}, windows=True, force=True)
-    assert "USE_LIBUV=0" in s and "Lora Forge" in s
+    assert "USE_LIBUV=0" in s and "LoRA Forge" in s
 
 
 def test_status_on_non_windows_still_reports_an_inherited_value():
@@ -129,7 +129,7 @@ def test_status_on_non_windows_still_reports_an_inherited_value():
 
 # --- Windows registry helpers -------------------------------------------
 # The persisted (registry) USE_LIBUV is distinct from os.environ: a running
-# AnimaForge process only sees the value it inherited at launch. `reg` is
+# LoRA Forge process only sees the value it inherited at launch. `reg` is
 # injectable so these tests never touch the real Windows registry.
 
 from core.trainer import (

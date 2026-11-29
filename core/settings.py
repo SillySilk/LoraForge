@@ -11,32 +11,47 @@ from PySide6.QtCore import QSettings
 
 from core.caption_policy import ASK
 
-SETTINGS_ORG = "AnimaForge"
-SETTINGS_APP = "AnimaForge"
+SETTINGS_ORG = "LoRA Forge"
+SETTINGS_APP = "LoRA Forge"
 
-# Legacy store (the project's old working name) — migrated once into the new store.
+# Older stores, newest first, each migrated once into the current store:
+# AnimaForge (the app's name until the LoRA Forge rename) and PonyExpress/LoRATrainer
+# (the project's first working name).
+ANIMAFORGE_ORG = ANIMAFORGE_APP = "AnimaForge"
 LEGACY_ORG = "PonyExpress"
 LEGACY_APP = "LoRATrainer"
 _MIGRATED_KEY = "_migrated_from_pony"
+_MIGRATED_ANIMAFORGE_KEY = "_migrated_from_animaforge"
+_MARKERS = {_MIGRATED_KEY, _MIGRATED_ANIMAFORGE_KEY}   # bookkeeping, not user data
 
 
-def _migrate_between(old: QSettings, new: QSettings) -> None:
-    """Pure: copy keys from the legacy store into the new one, once, losslessly.
+def _migrate_between(old: QSettings, new: QSettings, marker: str = _MIGRATED_KEY) -> None:
+    """Pure: copy keys from an older store into the new one, once, losslessly.
 
-    No-op if already migrated or if the new store already has data (never overwrites).
+    No-op if `marker` is already set or if the new store already has data (never overwrites).
     """
-    if new.value(_MIGRATED_KEY, False, type=bool):
+    if new.value(marker, False, type=bool):
         return
-    if old.allKeys() and not new.allKeys():
+    own = [k for k in new.allKeys() if k not in _MARKERS]
+    if old.allKeys() and not own:
         for k in old.allKeys():
             new.setValue(k, old.value(k))
-    new.setValue(_MIGRATED_KEY, True)
+    new.setValue(marker, True)
     new.sync()
 
 
+def _migrate_chain(sources, new: QSettings) -> None:
+    """Pure: try each (store, marker) in order; the first one holding data fills `new`."""
+    for old, marker in sources:
+        _migrate_between(old, new, marker)
+
+
 def migrate_legacy_settings() -> None:
-    """One-time migration of the PonyExpress/LoRATrainer store into AnimaForge."""
-    _migrate_between(QSettings(LEGACY_ORG, LEGACY_APP), QSettings(SETTINGS_ORG, SETTINGS_APP))
+    """One-time migration of the AnimaForge (or older PonyExpress) store into LoRA Forge."""
+    _migrate_chain(
+        [(QSettings(ANIMAFORGE_ORG, ANIMAFORGE_APP), _MIGRATED_ANIMAFORGE_KEY),
+         (QSettings(LEGACY_ORG, LEGACY_APP), _MIGRATED_KEY)],
+        QSettings(SETTINGS_ORG, SETTINGS_APP))
 
 # Preview sampling is hardwired, not configurable. The compare grid is a fixed
 # three-wide row per epoch (ui.train_tab.PREVIEW_COLS), and the earliest-best

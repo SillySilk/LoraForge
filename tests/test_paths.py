@@ -60,7 +60,7 @@ def test_delivery_filename_sanitizes():
 # ---- portable (per-install) path storage ----
 
 def test_to_portable_relativizes_inside_root(tmp_path):
-    root = tmp_path / "AnimaForge"
+    root = tmp_path / "LoRA Forge"
     inside = root / "sd-scripts"
     assert to_portable(str(inside), str(root)) == "sd-scripts"
     # case-insensitive on Windows-style stores
@@ -68,14 +68,14 @@ def test_to_portable_relativizes_inside_root(tmp_path):
 
 
 def test_to_portable_keeps_external_absolute(tmp_path):
-    root = tmp_path / "AnimaForge"
+    root = tmp_path / "LoRA Forge"
     external = tmp_path / "models" / "anima.safetensors"
     assert to_portable(str(external), str(root)) == str(external)
     assert to_portable("", str(root)) == ""
 
 
 def test_from_portable_resolves_under_root(tmp_path):
-    root = tmp_path / "AnimaForge"
+    root = tmp_path / "LoRA Forge"
     assert Path(from_portable("sd-scripts", str(root))) == root / "sd-scripts"
     ext = str(tmp_path / "elsewhere")
     assert from_portable(ext, str(root)) == ext

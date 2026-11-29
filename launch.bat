@@ -1,6 +1,6 @@
 @echo off
 cd /d "%~dp0"
-REM Launch the AnimaForge GUI from the unified .venv with pythonw.exe (no console
+REM Launch the LoRA Forge GUI from the unified .venv with pythonw.exe (no console
 REM window) and detach via START so this batch window closes immediately.
 REM First time? Run install.bat to create the .venv.
 if not exist "%~dp0.venv\Scripts\pythonw.exe" (

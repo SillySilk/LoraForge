@@ -53,7 +53,7 @@ def main() -> int:
         config.quantization.cache_dir = config.cache_dir + "/quantization"
     os.makedirs(config.quantization.cache_dir, exist_ok=True)
 
-    print(f"[animaforge] loading {config.base_model_name} with {os.path.basename(args.lora)}",
+    print(f"[LoRA Forge] loading {config.base_model_name} with {os.path.basename(args.lora)}",
           flush=True)
     model_loader = create.create_model_loader(config.model_type, config.training_method)
     model_setup = create.create_model_setup(
@@ -92,12 +92,12 @@ def main() -> int:
                 audio_format=config.sample_audio_format,
             )
             written += 1
-            print(f"[animaforge] final preview {i} written", flush=True)
+            print(f"[LoRA Forge] final preview {i} written", flush=True)
         except Exception:
             traceback.print_exc()
-            print(f"[animaforge] final preview {i} failed, continuing", flush=True)
+            print(f"[LoRA Forge] final preview {i} failed, continuing", flush=True)
 
-    print(f"[animaforge] final previews written: {written}", flush=True)
+    print(f"[LoRA Forge] final previews written: {written}", flush=True)
     return 0 if written else 2
 
 

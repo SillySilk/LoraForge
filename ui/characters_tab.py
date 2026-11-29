@@ -4,7 +4,7 @@ The filename convention (NAME_SERIAL_CATEGORY, core/naming.py) is the source of 
 appears in each image. This tab no longer edits a roster: it groups the dataset's images into
 per-character bundles (solo + combined) so you can confirm each name matches its pictures, shows
 a "Needs naming" bundle for non-conforming files with a shortcut back to the validator, and keeps
-a slim dataset-wide @style anchor. On load it rebuilds the per-folder animaforge_characters.json
+a slim dataset-wide @style anchor. On load it rebuilds the per-folder loraforge_characters.json
 roster/assignments from the filenames (preserving the style anchor) so what you see is exactly
 what flows into captions.
 """

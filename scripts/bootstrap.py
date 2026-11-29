@@ -1,4 +1,4 @@
-"""Create the unified `.venv` and install the full AnimaForge stack into it.
+"""Create the unified `.venv` and install the full LoRA Forge stack into it.
 
 Run by a base Python (system 3.10/3.11 or the downloaded standalone) from install.bat:
 
@@ -279,7 +279,7 @@ def verify(venv_py: Path):
 
 def main():
     print("=" * 64)
-    print("  Lora Forge — environment bootstrap (unified .venv)")
+    print("  LoRA Forge — environment bootstrap (unified .venv)")
     print("=" * 64)
     venv_dir = REPO / ".venv"
     venv_py = create_venv(sys.executable, venv_dir)

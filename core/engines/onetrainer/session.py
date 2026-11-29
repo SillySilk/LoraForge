@@ -247,7 +247,7 @@ class TrainingSession(QObject):
         try:
             with open(self._run_dir / "trainer.log", "a", encoding="utf-8",
                       errors="replace") as f:
-                print("[animaforge] " + text, file=f)
+                print("[LoRA Forge] " + text, file=f)
         except OSError:
             pass
 
@@ -398,7 +398,7 @@ class TrainingSession(QObject):
         snapshot from before the jump."""
         self._diverged = found
         if self._log is not None:
-            self._log.write("[animaforge] " + verify.describe(found)
+            self._log.write("[LoRA Forge] " + verify.describe(found)
                             + " Stopping the trainer.\n")
             self._log.flush()
         if self._proc is not None:

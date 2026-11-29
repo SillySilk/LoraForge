@@ -36,7 +36,7 @@ def test_extract_version_from_version_py():
 # ---- overlay apply ----
 
 def _fake_repo(root: Path) -> Path:
-    repo = root / "AnimaForge-main"
+    repo = root / "LoraForge-main"
     (repo / "core").mkdir(parents=True)
     (repo / "core" / "version.py").write_text('__version__ = "9.9.9"\n', encoding="utf-8")
     (repo / "main.py").write_text("print('new')\n", encoding="utf-8")
@@ -125,19 +125,19 @@ def test_read_build_stamp_ignores_non_dict_json(tmp_path):
 
 
 def test_zip_extract_layout(tmp_path: Path):
-    # Build a GitHub-style zipball: everything under one AnimaForge-main/ root.
+    # Build a GitHub-style zipball: everything under one LoraForge-main/ root.
     src = _fake_repo(tmp_path / "build")
     zip_path = tmp_path / "update.zip"
     with zipfile.ZipFile(zip_path, "w") as zf:
         for p in src.rglob("*"):
             if p.is_file():
-                zf.write(p, f"AnimaForge-main/{p.relative_to(src)}")
+                zf.write(p, f"LoraForge-main/{p.relative_to(src)}")
     out = tmp_path / "out"
     out.mkdir()
     with zipfile.ZipFile(zip_path) as zf:
         zf.extractall(out)
     roots = [p for p in out.iterdir() if p.is_dir()]
-    assert len(roots) == 1 and roots[0].name == "AnimaForge-main"
+    assert len(roots) == 1 and roots[0].name == "LoraForge-main"
 
 
 # ---- local_commit resolution ----

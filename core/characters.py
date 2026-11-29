@@ -1,6 +1,6 @@
 """Per-dataset character roster + style anchor for captioning.
 
-One JSON file per dataset folder (animaforge_characters.json) records the characters that may
+One JSON file per dataset folder (loraforge_characters.json) records the characters that may
 appear in the set (token + recognition description), a dataset-wide @-style anchor, and per-image
 assignments. The Combine step forces each image's confirmed tokens (+ the anchor) into its caption.
 Pure stdlib so headless callers can import it without Qt.
@@ -10,7 +10,10 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-FILENAME = "animaforge_characters.json"
+from core import legacy_names
+
+FILENAME = "loraforge_characters.json"
+LEGACY_FILENAME = "animaforge_characters.json"   # pre-rename name, adopted on first touch
 
 
 @dataclass
@@ -61,7 +64,9 @@ class DatasetCharacters:
 
 
 def path_for(folder: str) -> str:
-    return str(Path(folder) / FILENAME)
+    if not folder:   # no dataset: never rename anything in the current directory
+        return str(Path(folder) / FILENAME)
+    return str(legacy_names.adopt(Path(folder) / FILENAME, Path(folder) / LEGACY_FILENAME))
 
 
 def load_file(path: str) -> DatasetCharacters:

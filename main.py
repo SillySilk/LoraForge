@@ -28,10 +28,10 @@ def build_app(argv=None):
     os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
 
     app = QApplication(sys.argv if argv is None else argv)
-    app.setApplicationName("AnimaForge")
-    app.setApplicationDisplayName("Lora Forge")
-    app.setOrganizationName("AnimaForge")
-    app.setOrganizationDomain("animaforge.local")
+    app.setApplicationName("LoRA Forge")
+    app.setApplicationDisplayName("LoRA Forge")
+    app.setOrganizationName("LoRA Forge")
+    app.setOrganizationDomain("loraforge.local")
 
     # One-time, lossless migration of the old PonyExpress/LoRATrainer QSettings store.
     from core.settings import migrate_legacy_settings
@@ -71,7 +71,7 @@ def build_app(argv=None):
 
 def main():
     if "--run-batch" in sys.argv[1:]:
-        parser = argparse.ArgumentParser(prog="Lora Forge headless")
+        parser = argparse.ArgumentParser(prog="LoRA Forge headless")
         parser.add_argument("--run-batch", action="store_true")
         parser.add_argument("--queue", default=None,
                             help="queue file (default: batch_queue.json)")

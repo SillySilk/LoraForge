@@ -30,7 +30,7 @@ def training_env_overrides(existing=None, windows=None, force=False) -> dict:
 
     An explicit USE_LIBUV in the user's own environment always wins, so anyone with a
     libuv-enabled build can opt back in — unless `force=True` (the Setup → Training
-    Environment "ignore my environment" toggle), which makes AnimaForge set USE_LIBUV=0
+    Environment "ignore my environment" toggle), which makes LoRA Forge set USE_LIBUV=0
     unconditionally. That's the self-service alternative to deleting the variable from
     Windows by hand.
     """
@@ -71,10 +71,10 @@ def libuv_status(existing=None, windows=None, force=False) -> str:
         return (f"USE_LIBUV=0 (forced — your Setup override replaces your "
                  f"environment's USE_LIBUV={inherited})")
     if inherited:
-        return (f"USE_LIBUV={inherited} (from your environment — Lora Forge left it "
-                f"alone; unset it to let Lora Forge choose)")
+        return (f"USE_LIBUV={inherited} (from your environment — LoRA Forge left it "
+                f"alone; unset it to let LoRA Forge choose)")
     if windows:
-        return "USE_LIBUV=0 (set by Lora Forge for this run)"
+        return "USE_LIBUV=0 (set by LoRA Forge for this run)"
     return "USE_LIBUV=1 (torch default; not Windows)"
 
 
@@ -90,7 +90,7 @@ ACCELERATE_CONFIG_NAME = "accelerate_single_gpu.yaml"
 #
 # Anyone who has ever run `accelerate config` has that file, so we cannot leave the choice
 # of launcher to chance. Passing our own config pins simple_launcher, which builds no
-# TCPStore at all. AnimaForge is single-GPU by design (--num_processes=1), so this only
+# TCPStore at all. LoRA Forge is single-GPU by design (--num_processes=1), so this only
 # makes explicit what the run was always asking for.
 _ACCELERATE_SINGLE_GPU_CONFIG = """\
 compute_environment: LOCAL_MACHINE
@@ -134,9 +134,9 @@ def failure_hint(line: str):
     """
     low = (line or "").lower()
     if "libuv" in low and "without libuv" in low:
-        return ("[Lora Forge] That means this PyTorch build has no libuv support, and "
+        return ("[LoRA Forge] That means this PyTorch build has no libuv support, and "
                 "the run reached torch's multi-process launcher, which needs it. "
-                "Lora Forge pins accelerate to a single-process config to stay off that "
+                "LoRA Forge pins accelerate to a single-process config to stay off that "
                 "path, so seeing this means the pin did not take — please report it "
                 "with this log. Rebuilding PyTorch is not necessary.")
     return None
@@ -168,7 +168,7 @@ def windows_user_env_libuv(reg=None):
     """USE_LIBUV persisted in the Windows *User* environment, or None if unset.
 
     This is the registry value, not the current process's os.environ — a running
-    AnimaForge inherited its environment at launch and won't see a later registry
+    LoRA Forge inherited its environment at launch and won't see a later registry
     edit until it restarts.
     """
     return _read_registry_env_value("HKEY_CURRENT_USER", _USER_ENV_SUBKEY, reg)
@@ -177,7 +177,7 @@ def windows_user_env_libuv(reg=None):
 def windows_system_env_libuv(reg=None):
     """USE_LIBUV persisted in the Windows *System* environment, or None if unset.
 
-    Read-only: AnimaForge never clears this scope (it needs admin elevation and
+    Read-only: LoRA Forge never clears this scope (it needs admin elevation and
     affects every app on the machine, not just training).
     """
     return _read_registry_env_value("HKEY_LOCAL_MACHINE", _SYSTEM_ENV_SUBKEY, reg)
@@ -346,8 +346,8 @@ class TrainingProcess(QObject):
         self._arm_safety()
         self._process.start(program, args)
         self.training_started.emit()
-        self.log_line.emit(f"[Lora Forge] Launching: {program} {' '.join(args)}")
-        self.log_line.emit(f"[Lora Forge] {self._libuv_log_status()}")
+        self.log_line.emit(f"[LoRA Forge] Launching: {program} {' '.join(args)}")
+        self.log_line.emit(f"[LoRA Forge] {self._libuv_log_status()}")
 
     def stop(self):
         """Terminate the running training process (a user stop: never judged)."""
@@ -451,7 +451,7 @@ class TrainingProcess(QObject):
             if found:
                 from core.engines.onetrainer import verify
                 self._safety_found = found
-                self.log_line.emit(f"[Lora Forge] {verify.describe_divergence(found)}")
+                self.log_line.emit(f"[LoRA Forge] {verify.describe_divergence(found)}")
                 # Out of this handler: stopping waits for the process, and its
                 # finished() can start the next queued run.
                 QTimer.singleShot(0, self._safety_stop)
@@ -469,7 +469,7 @@ class TrainingProcess(QObject):
         # code is the single line a bug report most needs — emitting it afterwards
         # dropped it from the file.
         status = "completed successfully" if success else f"finished with exit code {exit_code}"
-        self.log_line.emit(f"[Lora Forge] Training process {status}.")
+        self.log_line.emit(f"[LoRA Forge] Training process {status}.")
         self.training_finished.emit(success)
 
     def _parse_progress(self, line: str):
@@ -525,7 +525,7 @@ class TrainingProcess(QObject):
         if found is None and exit_code == 0 and self._watch is not None:
             found = ks.verdict(self._watch.final_losses(), self._watch.total)
         if found is None and exit_code != 0:
-            self.log_line.emit(f"[Lora Forge] Training process finished with exit code {exit_code}.")
+            self.log_line.emit(f"[LoRA Forge] Training process finished with exit code {exit_code}.")
             self.training_finished.emit(False)
             return
         note = ""
@@ -534,19 +534,19 @@ class TrainingProcess(QObject):
             self.last_shipped_epoch = int(_epoch or 0)
         problem = ks.final_problem(run_dir, name)
         if problem:
-            self.log_line.emit(f"[Lora Forge] {problem}")
-            self.log_line.emit("[Lora Forge] Training process finished, but its LoRA is not usable.")
+            self.log_line.emit(f"[LoRA Forge] {problem}")
+            self.log_line.emit("[LoRA Forge] Training process finished, but its LoRA is not usable.")
             self.training_finished.emit(False)
             return
         ks.prune(run_dir, name, safety["keep_last"], since=self._since)
         if note:
             self.last_safety_note = note
-            self.log_line.emit(f"[Lora Forge] {note}")
+            self.log_line.emit(f"[LoRA Forge] {note}")
             self.safety_note.emit(note)
             self.log_line.emit(
-                "[Lora Forge] Training process stopped early by run safety."
+                "[LoRA Forge] Training process stopped early by run safety."
                 if found.get("kind") == "diverged" else
-                "[Lora Forge] Training process finished; run safety shipped an earlier snapshot.")
+                "[LoRA Forge] Training process finished; run safety shipped an earlier snapshot.")
         else:
-            self.log_line.emit("[Lora Forge] Training process completed successfully.")
+            self.log_line.emit("[LoRA Forge] Training process completed successfully.")
         self.training_finished.emit(True)

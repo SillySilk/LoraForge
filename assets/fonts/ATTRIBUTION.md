@@ -1,6 +1,6 @@
 # Bundled fonts
 
-AnimaForge bundles four open-source Google Fonts so the UI renders identically
+LoRA Forge bundles four open-source Google Fonts so the UI renders identically
 on any machine (loaded at startup via `QFontDatabase`, see `utils/fonts.py`).
 
 | File | Family | License | Source |

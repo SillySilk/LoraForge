@@ -66,7 +66,7 @@ def test_images_dict_feeds_caption_policy_foreign_count(tmp_path):
 
 # --- falsy-folder guards -----------------------------------------------------
 # Path("") normalizes to Path("."), so a falsy folder must be guarded explicitly
-# or save() would write ".animaforge/progress.json" into the process CWD
+# or save() would write ".loraforge/progress.json" into the process CWD
 # (this exact bug shipped in caption_policy.scan() in Task 2 and was caught in
 # review — do not reintroduce it here).
 
@@ -86,7 +86,7 @@ def test_falsy_folder_writers_are_no_ops_and_never_touch_cwd(tmp_path):
             cm.save(folder, {"images": {}})
             cm.record_settings(folder, trigger="t", prefix="p", order="o", chain=[])
             cm.mark_stage(folder, "tag", ["a.png"])
-            assert not (tmp_path / ".animaforge").exists()
+            assert not (tmp_path / ".loraforge").exists()
     finally:
         os.chdir(old_cwd)
 

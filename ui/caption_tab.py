@@ -10,13 +10,14 @@ import tempfile
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QSettings, Signal
-from PySide6.QtGui import QGuiApplication, QPixmap
+from PySide6.QtGui import QGuiApplication, QKeySequence, QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QPlainTextEdit,
     QPushButton,
     QTextEdit,
@@ -57,8 +58,9 @@ def read_result(folder: str, image_name: str) -> str:
 
 
 class DropZone(QLabel):
-    """Image preview that also takes a dropped image file."""
+    """Image preview that takes a dropped image file, or a paste after a click."""
     image_dropped = Signal(str)
+    paste_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -66,8 +68,10 @@ class DropZone(QLabel):
         self.setAlignment(Qt.AlignCenter)
         self.setMinimumSize(360, 360)
         self.setObjectName("af_card")
-        self.setStyleSheet("border: 2px dashed #5a4a26; border-radius: 8px; color: #8a8a93;")
-        self.setText("Drop an image here\nor use Browse…")
+        self.setFocusPolicy(Qt.ClickFocus)   # click it, then Ctrl+V pastes
+        self.setStyleSheet("QLabel { border: 2px dashed #5a4a26; border-radius: 8px; "
+                           "color: #8a8a93; } QLabel:focus { border-color: #d4af37; }")
+        self.setText("Drop an image here,\nclick and paste (Ctrl+V),\nor use Browse…")
         self._pm = QPixmap()
 
     def show_image(self, path: str):
@@ -83,6 +87,17 @@ class DropZone(QLabel):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self._rescale()
+
+    def keyPressEvent(self, e):
+        if e.matches(QKeySequence.Paste):
+            self.paste_requested.emit()
+            return
+        super().keyPressEvent(e)
+
+    def contextMenuEvent(self, e):
+        menu = QMenu(self)
+        menu.addAction("Paste image", self.paste_requested.emit)
+        menu.exec(e.globalPos())
 
     def dragEnterEvent(self, e):
         urls = e.mimeData().urls()
@@ -100,6 +115,8 @@ class CaptionTab(QWidget):
         super().__init__(parent)
         self._sdscripts_path = ""
         self._image = ""
+        self._pasted = False      # True while the image came from the clipboard
+        self._paste_dir = ""      # private temp folder holding a pasted image
         self._work_dir = ""
         self._gpu_busy_check = lambda: None
         self._runner = CaptionRunner(self)
@@ -119,19 +136,52 @@ class CaptionTab(QWidget):
     def is_busy(self) -> bool:
         return self._runner.is_running()
 
-    def load_image(self, path: str):
+    def load_image(self, path: str, pasted: bool = False):
         if self.is_busy() or not is_image(path) or not Path(path).is_file():
             return
+        if not pasted:
+            self._drop_paste_dir()
         self._image = path
+        self._pasted = pasted
         self._drop.show_image(path)
-        self._path_label.setText(path)
-        QSettings(SETTINGS_ORG, SETTINGS_APP).setValue(_KEY_DIR, str(Path(path).parent))
+        self._path_label.setText(
+            "Pasted image — Save asks where to keep it." if pasted else path)
+        self._save_btn.setText("Save image + .txt…" if pasted else "Save .txt next to image")
+        if not pasted:
+            QSettings(SETTINGS_ORG, SETTINGS_APP).setValue(_KEY_DIR, str(Path(path).parent))
         existing = Path(path).with_suffix(".txt")
         self._result.setPlainText(
             existing.read_text(encoding="utf-8", errors="replace").strip()
             if existing.is_file() else "")
         self._status.setText("Existing caption loaded." if existing.is_file() else "")
         self._refresh_buttons()
+
+    def paste_from_clipboard(self, mime=None):
+        """Load a copied image file, or raw image data (a screenshot, "Copy image")."""
+        if self.is_busy():
+            return
+        mime = mime or QGuiApplication.clipboard().mimeData()
+        for url in (mime.urls() if mime.hasUrls() else []):
+            if url.isLocalFile() and is_image(url.toLocalFile()):
+                self.load_image(url.toLocalFile())
+                return
+        image = mime.imageData() if mime.hasImage() else None
+        if image is None or image.isNull():
+            self._status.setText("The clipboard has no image to paste.")
+            return
+        self._drop_paste_dir()
+        self._paste_dir = tempfile.mkdtemp(prefix="af_paste_")
+        path = str(Path(self._paste_dir) / "pasted.png")
+        if not image.save(path, "PNG"):
+            self._status.setText("Could not read the pasted image.")
+            self._drop_paste_dir()
+            return
+        self.load_image(path, pasted=True)
+
+    def _drop_paste_dir(self):
+        if self._paste_dir:
+            shutil.rmtree(self._paste_dir, ignore_errors=True)
+            self._paste_dir = ""
 
     # ---- UI -----------------------------------------------------------------
 
@@ -143,6 +193,7 @@ class CaptionTab(QWidget):
         left = QVBoxLayout()
         self._drop = DropZone()
         self._drop.image_dropped.connect(self.load_image)
+        self._drop.paste_requested.connect(lambda: self.paste_from_clipboard())
         left.addWidget(self._drop, 1)
         row = QHBoxLayout()
         browse = QPushButton("Browse…")
@@ -295,6 +346,8 @@ class CaptionTab(QWidget):
         self._refresh_buttons()
 
     def _save(self):
+        if self._pasted and not self._keep_pasted_image():
+            return
         txt = Path(self._image).with_suffix(".txt")
         try:
             txt.write_text(self._result.toPlainText().strip() + "\n", encoding="utf-8")
@@ -302,6 +355,25 @@ class CaptionTab(QWidget):
             self._status.setText(f"Save failed: {e}")
             return
         self._status.setText(f"Saved {txt.name}.")
+
+    def _keep_pasted_image(self) -> bool:
+        """Ask where the pasted image goes and copy it there; False when cancelled."""
+        start = QSettings(SETTINGS_ORG, SETTINGS_APP).value(_KEY_DIR, "")
+        dest, _ = QFileDialog.getSaveFileName(
+            self, "Save the pasted image", str(Path(start or ".") / "pasted.png"),
+            "PNG image (*.png)")
+        if not dest:
+            return False
+        dest = str(Path(dest).with_suffix(".png"))
+        try:
+            shutil.copy2(self._image, dest)
+        except OSError as e:
+            self._status.setText(f"Save failed: {e}")
+            return False
+        text = self._result.toPlainText()
+        self.load_image(dest)              # from here on it's an ordinary image on disk
+        self._result.setPlainText(text)    # load_image would show an old .txt; keep the new one
+        return True
 
     def _cleanup(self):
         if self._work_dir:

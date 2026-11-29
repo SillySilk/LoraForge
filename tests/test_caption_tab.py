@@ -74,3 +74,65 @@ def test_start_builds_single_image_job(tmp_path, monkeypatch):
         assert not (tmp_path / "d.txt").exists(), "the image's own folder is untouched"
     finally:
         tab._cleanup()
+
+
+def _mime_image():
+    from PySide6.QtCore import QMimeData
+    from PySide6.QtGui import QImage
+    img = QImage(8, 8, QImage.Format_RGB32)
+    img.fill(0xff0000)
+    m = QMimeData()
+    m.setImageData(img)
+    return m
+
+
+def test_paste_image_data_loads_it(tmp_path):
+    tab = ct.CaptionTab()
+    tab.paste_from_clipboard(_mime_image())
+    try:
+        assert tab._image and Path(tab._image).is_file() and tab._pasted
+        assert tab._run_btn.isEnabled()
+    finally:
+        tab._drop_paste_dir()
+
+
+def test_paste_copied_file_loads_that_file(tmp_path):
+    from PySide6.QtCore import QMimeData, QUrl
+    src = _png(tmp_path / "e.png")
+    m = QMimeData()
+    m.setUrls([QUrl.fromLocalFile(str(src))])
+    tab = ct.CaptionTab()
+    tab.paste_from_clipboard(m)
+    assert Path(tab._image) == src and not tab._pasted
+
+
+def test_paste_without_an_image_says_so():
+    from PySide6.QtCore import QMimeData
+    m = QMimeData()
+    m.setText("just words")
+    tab = ct.CaptionTab()
+    tab.paste_from_clipboard(m)
+    assert tab._image == "" and "no image" in tab._status.text().lower()
+
+
+def test_ctrl_v_on_the_canvas_pastes(monkeypatch):
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QKeyEvent, QKeySequence
+    from PySide6.QtCore import QEvent
+    tab = ct.CaptionTab()
+    hit = []
+    monkeypatch.setattr(tab, "paste_from_clipboard", lambda mime=None: hit.append(1))
+    tab._drop.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_V, Qt.ControlModifier))
+    assert hit == [1]
+
+
+def test_save_pasted_image_writes_image_and_caption(tmp_path, monkeypatch):
+    tab = ct.CaptionTab()
+    tab.paste_from_clipboard(_mime_image())
+    dest = tmp_path / "pasted_cat.png"
+    monkeypatch.setattr(ct.QFileDialog, "getSaveFileName", lambda *a, **k: (str(dest), ""))
+    tab._result.setPlainText("a red square")
+    tab._save()
+    assert dest.is_file()
+    assert (tmp_path / "pasted_cat.txt").read_text(encoding="utf-8") == "a red square\n"
+    assert Path(tab._image) == dest and not tab._pasted

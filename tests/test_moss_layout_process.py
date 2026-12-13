@@ -28,6 +28,7 @@ def test_build_layout_args_gguf_flags():
     assert "--gguf_model=m.gguf" in args and "--llama_server=ls.exe" in args
     assert not any(a.startswith("--cache_dir") for a in args)
     plain = mp.build_layout_args("s.py", "a.png", "o.json", model_id="Qwen/Qwen3.5-4B",
-                                 cache_dir="C:/hf", name="Mira")
-    assert "--cache_dir=C:/hf" in plain and "--name=Mira" in plain
+                                 cache_dir="C:/hf", omit={"text", "color"})
+    assert "--cache_dir=C:/hf" in plain and "--omit=color,text" in plain
+    assert not any(a.startswith("--name") for a in plain)
     assert not any(a.startswith("--gguf") for a in plain)

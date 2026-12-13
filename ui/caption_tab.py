@@ -13,6 +13,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QSettings, Signal
 from PySide6.QtGui import QGuiApplication, QKeySequence, QPixmap
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QHBoxLayout,
@@ -41,6 +42,11 @@ LAYOUT_STYLE = "moss-layout"   # Caption tab only; not a core.models caption sty
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
 _STYLE_LABELS = [("Prose + tags", "prose+tags"), ("Prose only", "prose"), ("Tags only", "tags"),
                  ("MOSS Layout (JSON)", LAYOUT_STYLE)]
+# The "Leave out" boxes shown instead of Name in MOSS Layout mode (core.moss_layout.OMIT_KEYS).
+# Not saved: they start unchecked every time (maintainer decision 2026-12-13).
+_OMIT_LABELS = [("style", "Style"), ("color", "Color"), ("lighting", "Lighting"),
+                ("background", "Background"), ("text", "Text"),
+                ("characters", "Character descriptions")]
 _KEY_DIR = "caption_tab/last_dir"
 _KEY_STYLE = "caption_tab/style"
 
@@ -262,11 +268,27 @@ class CaptionTab(QWidget):
         self._style.currentIndexChanged.connect(lambda: self._on_style_changed())
         opts.addWidget(self._style)
         opts.addSpacing(12)
-        opts.addWidget(QLabel("Name"))
+        self._name_label = QLabel("Name")
+        opts.addWidget(self._name_label)
         self._name = QLineEdit()
         self._name.setPlaceholderText("optional — what the caption calls the subject")
         opts.addWidget(self._name, 1)
         right.addLayout(opts)
+
+        self._omit_row = QWidget()
+        omit_layout = QHBoxLayout(self._omit_row)
+        omit_layout.setContentsMargins(0, 0, 0, 0)
+        omit_layout.addWidget(QLabel("Leave out"))
+        self._omit_boxes = {}
+        for key, label in _OMIT_LABELS:
+            box = QCheckBox(label)
+            box.setToolTip(f"Make the layout without any {label.lower()}" if key != "characters"
+                           else "Character boxes become Character 1, Character 2… (left to right), "
+                                "ready for a preset's initials")
+            self._omit_boxes[key] = box
+            omit_layout.addWidget(box)
+        omit_layout.addStretch()
+        right.addWidget(self._omit_row)
 
         run_row = QHBoxLayout()
         self._run_btn = QPushButton("▶  Caption")
@@ -331,7 +353,11 @@ class CaptionTab(QWidget):
 
     def _sync_style_ui(self):
         """Save's wording follows the style: a layout saves .layout.json, not .txt."""
-        ext = ".layout.json" if self._is_layout() else ".txt"
+        layout_mode = self._is_layout()
+        self._omit_row.setVisible(layout_mode)
+        self._name_label.setVisible(not layout_mode)
+        self._name.setVisible(not layout_mode)
+        ext = ".layout.json" if layout_mode else ".txt"
         self._save_btn.setText(f"Save image + {ext}…" if self._pasted
                                else f"Save {ext} next to image")
         self._refresh_buttons()
@@ -344,6 +370,7 @@ class CaptionTab(QWidget):
         self._copy_btn.setEnabled(has_text)
         self._save_btn.setEnabled(has_text and bool(self._image) and not busy)
         self._style.setEnabled(not busy)
+        self._omit_row.setEnabled(not busy)
         self._send_btn.setVisible(self._is_layout())
         self._send_btn.setEnabled(has_text and bool(self._image) and not busy)
 
@@ -412,7 +439,7 @@ class CaptionTab(QWidget):
         self._status.setText("Making the layout… (the first run loads the model)")
         self._layout.start(self._sdscripts_path, staged, self._layout_out,
                            model_id=describe_id, cache_dir=describe_cache or "",
-                           name=self._name.text().strip())
+                           omit={k for k, b in self._omit_boxes.items() if b.isChecked()})
         self._refresh_buttons()
 
     def _stop(self):

@@ -121,9 +121,9 @@ class _FakeAsk:
 
     def __call__(self, image, prompt, max_tokens):
         self.prompts.append(prompt)
-        if prompt == ml.FIND_PROMPT:
+        if prompt.startswith("Find every"):
             return self.find_reply
-        if prompt == ml.SUMMARY_PROMPT:
+        if prompt.startswith("Describe this whole picture"):
             return '{"caption": "A cosy watercolor kitchen.", "meta": ["watercolor"], "canvas": "single"}'
         return "A close look at this part of the picture."
 
@@ -139,12 +139,65 @@ def test_make_layout_with_fake_ask():
     assert (d["width"], d["height"]) == ml.canvas_size(*img.size)
 
 
-def test_make_layout_names_largest_character():
-    ask = _FakeAsk('[{"label":"character","name":"a","bbox_2d":[0,0,200,300]},'
-                   '{"label":"character","name":"b","bbox_2d":[300,0,1000,1000]}]')
-    ml.make_layout(_image(), ask, name="Mira")
-    box_prompts = [p for p in ask.prompts if p not in (ml.FIND_PROMPT, ml.SUMMARY_PROMPT)]
-    assert [("Mira" in p) for p in box_prompts] == [False, True]
+def _box_prompts(ask):
+    return [p for p in ask.prompts
+            if not p.startswith(("Find every", "Describe this whole picture"))]
+
+
+def _summary_prompt(ask):
+    return next(p for p in ask.prompts if p.startswith("Describe this whole picture"))
+
+
+_TWO_CHARS_AND_TEXT = ('[{"label":"character","name":"right","bbox_2d":[600,0,1000,1000]},'
+                       '{"label":"character","name":"left","bbox_2d":[0,0,400,1000]},'
+                       '{"label":"text","name":"sign","bbox_2d":[420,0,580,200],"text":"OPEN"}]')
+
+
+def test_omit_characters_numbers_left_to_right():
+    ask = _FakeAsk(_TWO_CHARS_AND_TEXT)
+    d = ml.make_layout(_image(), ask, omit={"characters"})
+    chars = [i for i in d["items"] if i["label"] == "character"]
+    assert [i["caption"] for i in chars] == ["Character 1", "Character 2"]
+    assert chars[0]["bbox"][0] < chars[1]["bbox"][0]
+    assert not any("character" in p.split(".")[0] for p in _box_prompts(ask))
+    assert "Character 1, Character 2" in _summary_prompt(ask)
+
+
+def test_omit_text_drops_text_boxes():
+    ask = _FakeAsk(_TWO_CHARS_AND_TEXT)
+    d = ml.make_layout(_image(), ask, omit={"text"})
+    assert all(i["label"] != "text" for i in d["items"])
+    assert "visible writing" in _summary_prompt(ask)
+
+
+def test_omit_style_drops_meta():
+    ask = _FakeAsk(_TWO_CHARS_AND_TEXT)
+    d = ml.make_layout(_image(), ask, omit={"style"})
+    assert "meta" not in d["summary"]
+    assert "art style" not in _summary_prompt(ask).split("Do not")[0]
+    assert '"meta"' not in _summary_prompt(ask)
+
+
+def test_omit_color_lighting_background_in_prompts():
+    ask = _FakeAsk(_TWO_CHARS_AND_TEXT)
+    ml.make_layout(_image(), ask, omit={"color", "lighting", "background"})
+    summary = _summary_prompt(ask)
+    assert "colors" in summary.split("Do not", 1)[1] and "lighting" in summary.split("Do not", 1)[1]
+    assert "setting or background" in summary
+    for p in _box_prompts(ask):
+        assert "Do not mention any colors" in p and "lighting" in p.split("Do not", 1)[1]
+
+
+def test_no_omit_prompts_unchanged():
+    ask = _FakeAsk(_TWO_CHARS_AND_TEXT)
+    ml.make_layout(_image(), ask)
+    assert _summary_prompt(ask) == ml.SUMMARY_PROMPT
+    assert all("Do not" not in p for p in _box_prompts(ask))
+
+
+def test_unknown_omit_key_raises():
+    with pytest.raises(ValueError):
+        ml.make_layout(_image(), _FakeAsk("[]"), omit={"hats"})
 
 
 def test_make_layout_none_when_no_boxes():

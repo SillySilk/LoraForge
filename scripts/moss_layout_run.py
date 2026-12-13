@@ -24,7 +24,7 @@ def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument("image")
     p.add_argument("--out", required=True)
-    p.add_argument("--name", default="")
+    p.add_argument("--omit", default="", help="comma-separated leave-out options (core.moss_layout.OMIT_KEYS)")
     p.add_argument("--model_id", default="")
     p.add_argument("--cache_dir", default="")
     p.add_argument("--gguf_model", default="")
@@ -55,7 +55,8 @@ def main() -> int:
         print(f"[Layout] ERROR: {e}", flush=True)
         return 1
     try:
-        draft = make_layout(image, backend.ask, name=args.name,
+        omit = {k for k in args.omit.split(",") if k.strip()}
+        draft = make_layout(image, backend.ask, omit=omit,
                             log=lambda m: print(m, flush=True))
     except be.BackendError as e:
         print(f"[Layout] ERROR: {e}", flush=True)

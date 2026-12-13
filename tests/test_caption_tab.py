@@ -8,6 +8,22 @@ from ui import caption_tab as ct
 _app = QApplication.instance() or QApplication([])
 
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _default_style():
+    """The tab reads and writes the real QSettings style; start every test from the default
+    and put the real value back afterwards."""
+    from PySide6.QtCore import QSettings
+    from core.settings import SETTINGS_APP, SETTINGS_ORG
+    store = QSettings(SETTINGS_ORG, SETTINGS_APP)
+    saved = store.value(ct._KEY_STYLE, "prose+tags")
+    store.setValue(ct._KEY_STYLE, "prose+tags")
+    yield
+    store.setValue(ct._KEY_STYLE, saved)   # leave the maintainer's own choice as it was
+
+
 def _png(path: Path) -> Path:
     from PySide6.QtGui import QImage
     img = QImage(8, 8, QImage.Format_RGB32)
@@ -256,3 +272,26 @@ def test_style_locked_while_busy(tmp_path, monkeypatch):
     monkeypatch.setattr(tab._layout, "is_running", lambda: True)
     tab._refresh_buttons()
     assert not tab._style.isEnabled()
+    assert not tab._omit_row.isEnabled()
+
+
+def test_leave_out_boxes_replace_name_in_layout_mode(tmp_path, monkeypatch):
+    tab = ct.CaptionTab()
+    assert set(tab._omit_boxes) == {"style", "color", "lighting", "background", "text", "characters"}
+    assert all(not b.isChecked() for b in tab._omit_boxes.values())
+    assert tab._omit_row.isHidden() and not tab._name.isHidden()
+    tab._style.setCurrentIndex(tab._style.findData("moss-layout"))
+    try:
+        assert not tab._omit_row.isHidden() and tab._name.isHidden()
+        seen = {}
+        monkeypatch.setattr(ct, "read_describe_defaults", lambda: ("Qwen/Qwen3.5-4B", "", "Q"))
+        monkeypatch.setattr(tab._layout, "start", lambda *a, **k: seen.update(k))
+        tab.set_sdscripts_path(str(tmp_path))
+        tab.load_image(str(_png(tmp_path / "q.png")))
+        tab._omit_boxes["style"].setChecked(True)
+        tab._omit_boxes["text"].setChecked(True)
+        tab._start()
+        assert seen["omit"] == {"style", "text"} and "name" not in seen
+    finally:
+        tab._cleanup()
+        _reset_style(tab)

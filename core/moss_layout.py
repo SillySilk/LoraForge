@@ -25,18 +25,58 @@ FIND_PROMPT = (
     '"name": short name, "bbox_2d": [x1, y1, x2, y2], "text": exact words (text items '
     'only)}. Coordinates are 0 to 1000 relative to the full image, from the top-left. '
     'Copy visible text exactly, keeping its case. Skip the background itself.')
-BOX_PROMPT = (
-    "This is a close crop of one {label} ({name}) from a larger picture. Describe it in "
-    "one to three sentences: what it is, its appearance, colours and pose or position. "
-    "Plain prose, no lists.")
-TEXT_BOX_PROMPT = (
-    'This crop shows the words "{text}". Describe the lettering in one sentence: style, '
-    'colour, size and what it is written on. Quote the words exactly.')
-SUMMARY_PROMPT = (
-    'Describe this whole picture for an image generator. Reply with JSON only: '
-    '{"caption": one paragraph covering the medium and art style, overall theme and '
-    'setting, lighting, colours, and how the main elements are arranged, "meta": two to '
-    'four medium or genre words, "canvas": "single" | "multi_panel" | "collage"}.')
+# What the Caption tab's "Leave out" boxes can drop (maintainer decision 2026-12-13):
+# a restyle keeps every element but none of the style, colour, lighting or setting
+# words; a character preset fills in "Character N" itself.
+OMIT_KEYS = ("style", "color", "lighting", "background", "text", "characters")
+_RULES = {
+    "style": "Do not mention the medium or art style (for example photo, watercolor, anime or 3D render).",
+    "color": "Do not mention any colors or palette words (for example red, monochrome, vibrant or pastel).",
+    "lighting": "Do not mention lighting, shadows or time of day.",
+    "background": "Do not describe the setting or background.",
+    "text": "Do not mention or quote any visible writing.",
+    "characters": ("Do not describe any character's appearance, clothing or identity; refer to "
+                   "them only as Character 1, Character 2 and so on, numbered from left to right."),
+}
+_BOX_RULES = ("style", "color", "lighting", "text")
+
+
+def _rules(omit, keys=OMIT_KEYS) -> str:
+    return "".join(" " + _RULES[k] for k in keys if k in omit)
+
+
+def box_prompt(label: str, name: str, omit=frozenset()) -> str:
+    looks = "its appearance and pose" if "color" in omit else "its appearance, colours and pose"
+    return (f"This is a close crop of one {label} ({name}) from a larger picture. Describe it "
+            f"in one to three sentences: what it is, {looks} or position. Plain prose, no "
+            f"lists." + _rules(omit, _BOX_RULES))
+
+
+def text_box_prompt(text: str, omit=frozenset()) -> str:
+    looks = "style, size" if "color" in omit else "style, colour, size"
+    return (f'This crop shows the words "{text}". Describe the lettering in one sentence: '
+            f'{looks} and what it is written on. Quote the words exactly.'
+            + _rules(omit, _BOX_RULES))
+
+
+def summary_prompt(omit=frozenset()) -> str:
+    parts = []
+    if "style" not in omit:
+        parts.append("the medium and art style")
+    parts.append("overall theme" if "background" in omit else "overall theme and setting")
+    if "lighting" not in omit:
+        parts.append("lighting")
+    if "color" not in omit:
+        parts.append("colours")
+    parts.append("how the main elements are arranged")
+    covering = ", ".join(parts[:-1]) + ", and " + parts[-1]
+    meta = "" if "style" in omit else ', "meta": two to four medium or genre words'
+    return ('Describe this whole picture for an image generator. Reply with JSON only: '
+            '{"caption": one paragraph covering ' + covering + meta +
+            ', "canvas": "single" | "multi_panel" | "collage"}.' + _rules(omit))
+
+
+SUMMARY_PROMPT = summary_prompt()
 
 
 class LayoutError(Exception):
@@ -251,11 +291,17 @@ def crop_rect(box, width: int, height: int, margin: float = 0.10) -> list:
             min(width, int(math.ceil(x2 + mx))), min(height, int(math.ceil(y2 + my)))]
 
 
-def make_layout(image, ask, name: str = "", log=print):
+def make_layout(image, ask, omit=frozenset(), log=print):
     """The two passes: find and box things, then describe each box and the whole
-    picture. `ask(image, prompt, max_tokens) -> str` is the describe model. Returns a
-    valid draft, or None with the reason logged; boxes are never made up."""
+    picture. `ask(image, prompt, max_tokens) -> str` is the describe model; `omit` holds
+    OMIT_KEYS to leave out. Returns a valid draft, or None with the reason logged;
+    boxes are never made up."""
     from core.caption_clean import clean_caption
+
+    omit = frozenset(omit)
+    unknown = omit - set(OMIT_KEYS)
+    if unknown:
+        raise ValueError(f"unknown leave-out option(s) {sorted(unknown)}; expected {OMIT_KEYS}")
 
     iw, ih = image.size
     width, height = canvas_size(iw, ih)
@@ -264,6 +310,8 @@ def make_layout(image, ask, name: str = "", log=print):
     except LayoutError as e:
         log(f"[Layout] the find pass failed: {e}")
         return None
+    if "text" in omit:
+        found = [e for e in found if e["label"] != "text"]
     boxed = []
     for entry in found:
         box = to_canvas_box(entry["bbox_2d"], width, height)
@@ -280,26 +328,29 @@ def make_layout(image, ask, name: str = "", log=print):
         log(f"[Layout] kept the {MAX_ITEMS} largest of {len(boxed)} boxes.")
         boxed = [eb for eb in boxed if id(eb) in keep]
 
-    named = None
-    if name.strip():
-        chars = [eb for eb in boxed if eb[0]["label"] == "character"]
-        if chars:
-            named = max(chars, key=lambda eb: (eb[1][2] - eb[1][0]) * (eb[1][3] - eb[1][1]))
+    numbers = {}
+    if "characters" in omit:     # left to right by box centre, as the summary is told
+        chars = sorted((eb for eb in boxed if eb[0]["label"] == "character"),
+                       key=lambda eb: eb[1][0] + eb[1][2])
+        numbers = {id(eb): n for n, eb in enumerate(chars, 1)}
+        boxed.sort(key=lambda eb: numbers.get(id(eb), 0))   # listed in number order
 
     sx, sy = iw / width, ih / height
     items = []
     for eb in boxed:
         entry, box = eb
+        if id(eb) in numbers:
+            items.append({"label": "character", "caption": f"Character {numbers[id(eb)]}",
+                          "bbox": box})
+            continue
         x1, y1, x2, y2 = crop_rect(box, width, height)
         crop = image.crop((int(x1 * sx), int(y1 * sy),
                            max(int(x1 * sx) + 1, int(round(x2 * sx))),
                            max(int(y1 * sy) + 1, int(round(y2 * sy)))))
         if entry["label"] == "text":
-            prompt = TEXT_BOX_PROMPT.format(text=entry["text"])
+            prompt = text_box_prompt(entry["text"], omit)
         else:
-            prompt = BOX_PROMPT.format(label=entry["label"], name=entry["name"])
-        if eb is named:
-            prompt += f" This character is {name.strip()}; call them {name.strip()}."
+            prompt = box_prompt(entry["label"], entry["name"], omit)
         caption = clean_caption(ask(crop, prompt, 256))
         if not caption:
             log(f"[Layout] no caption for {entry['name']}; box left out.")
@@ -313,11 +364,11 @@ def make_layout(image, ask, name: str = "", log=print):
         log("[Layout] no box got a caption; no layout written.")
         return None
     try:
-        summary = parse_summary_reply(ask(image, SUMMARY_PROMPT, 512))
+        summary = parse_summary_reply(ask(image, summary_prompt(omit), 512))
     except LayoutError as e:
         log(f"[Layout] the summary pass failed: {e}")
         return None
-    if not summary["meta"]:
+    if not summary["meta"] or "style" in omit:
         del summary["meta"]
     draft = build_draft(width, height, summary, items)
     problem = validate_draft(draft)

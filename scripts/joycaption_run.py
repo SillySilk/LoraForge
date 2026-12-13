@@ -110,7 +110,7 @@ def _kill_with_parent(proc):
         k32.AssignProcessToJobObject(job, handle)
         _kill_with_parent.job = job  # the handle must live as long as this process
     except Exception as e:
-        log(f"[JoyCaption] (could not tie llama.cpp to this run: {e})")
+        log(f"[Describe] (could not tie llama.cpp to this run: {e})")
 
 
 def _free_port() -> int:
@@ -151,11 +151,11 @@ def run_gguf(args, todo, cast, characters) -> int:
 
     problem = gguf_problem(args.gguf_model, args.gguf_mmproj)
     if problem:
-        log(f"[JoyCaption] ERROR: {problem}")
+        log(f"[Describe] ERROR: {problem}")
         return 1
     server = Path(args.llama_server)
     if not server.is_file():
-        log(f"[JoyCaption] ERROR: the llama.cpp engine is missing: {server}. "
+        log(f"[Describe] ERROR: the llama.cpp engine is missing: {server}. "
             f"Re-run install.bat to fetch it.")
         return 1
 
@@ -163,7 +163,7 @@ def run_gguf(args, todo, cast, characters) -> int:
     cmd = [str(server), "-m", args.gguf_model, "--mmproj", args.gguf_mmproj,
            "-ngl", "99", "-c", "8192", "-np", "1", "--host", "127.0.0.1",
            "--port", str(port), "--no-webui"]
-    log(f"[JoyCaption] Loading {Path(args.gguf_model).name} with llama.cpp…")
+    log(f"[Describe] Loading {Path(args.gguf_model).name} with llama.cpp…")
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
     server_log = Path(root) / "logs" / "llama_server.log"
     server_log.parent.mkdir(exist_ok=True)
@@ -176,7 +176,7 @@ def run_gguf(args, todo, cast, characters) -> int:
     deadline = time.time() + 300
     while True:
         if proc.poll() is not None:
-            log(f"[JoyCaption] ERROR: llama.cpp stopped while loading (exit {proc.returncode}). "
+            log(f"[Describe] ERROR: llama.cpp stopped while loading (exit {proc.returncode}). "
                 f"Detail: {server_log}")
             return 1
         try:
@@ -187,11 +187,11 @@ def run_gguf(args, todo, cast, characters) -> int:
             pass
         if time.time() > deadline:
             proc.kill()
-            log(f"[JoyCaption] ERROR: llama.cpp did not finish loading in 5 minutes. "
+            log(f"[Describe] ERROR: llama.cpp did not finish loading in 5 minutes. "
                 f"Detail: {server_log}")
             return 1
         time.sleep(1)
-    log(f"[JoyCaption] Model ready on llama.cpp. Captioning {len(todo)} image(s)…")
+    log(f"[Describe] Model ready on llama.cpp. Captioning {len(todo)} image(s)…")
 
     done = 0
     try:
@@ -223,20 +223,20 @@ def run_gguf(args, todo, cast, characters) -> int:
                 raw = reply["choices"][0]["message"].get("content") or ""
                 caption = clean_caption(raw)
                 if not caption:
-                    log(f"[JoyCaption] SKIP {img.name}: no caption produced.")
+                    log(f"[Describe] SKIP {img.name}: no caption produced.")
                     continue
                 img.with_suffix(args.ext).write_text(caption, encoding="utf-8")
                 done += 1
-                log(f"[JoyCaption] ({done}/{len(todo)}) {img.name}: {caption[:60]}…")
+                log(f"[Describe] ({done}/{len(todo)}) {img.name}: {caption[:60]}…")
             except Exception as e:
-                log(f"[JoyCaption] ERROR on {img.name}: {e}")
+                log(f"[Describe] ERROR on {img.name}: {e}")
                 if proc.poll() is not None:
-                    log(f"[JoyCaption] ERROR: llama.cpp stopped. Detail: {server_log}")
+                    log(f"[Describe] ERROR: llama.cpp stopped. Detail: {server_log}")
                     return 1
     finally:
         if proc.poll() is None:
             proc.kill()
-    log(f"[JoyCaption] Done. Wrote {done} caption(s).")
+    log(f"[Describe] Done. Wrote {done} caption(s).")
     return 0
 
 
@@ -288,7 +288,7 @@ def main():
 
     folder = Path(args.image_folder)
     if not folder.is_dir():
-        log(f"[JoyCaption] ERROR: folder not found: {folder}")
+        log(f"[Describe] ERROR: folder not found: {folder}")
         return 1
 
     images = sorted(
@@ -296,7 +296,7 @@ def main():
         key=lambda f: f.name.lower(),
     )
     if not images:
-        log("[JoyCaption] No images found.")
+        log("[Describe] No images found.")
         return 1
 
     # Decide which images need captioning before loading the heavy model.
@@ -308,13 +308,13 @@ def main():
         todo.append(img)
 
     if not todo:
-        log("[JoyCaption] All images already have captions (use overwrite to redo).")
+        log("[Describe] All images already have captions (use overwrite to redo).")
         return 0
 
     # Named people go into the prompt so the prose uses their names (core/characters.py).
     cast, problem = load_cast(folder)
     if problem:
-        log(f"[JoyCaption] ERROR: {problem}")
+        log(f"[Describe] ERROR: {problem}")
         return 1
     from core import characters
 
@@ -323,13 +323,13 @@ def main():
         return run_gguf(args, todo, cast, characters)
 
     model_id = args.model_id
-    log(f"[JoyCaption] Loading model {model_id}…")
+    log(f"[Describe] Loading model {model_id}…")
     try:
         import torch
         from PIL import Image
         from transformers import AutoModelForImageTextToText, AutoProcessor
     except Exception:
-        log("[JoyCaption] ERROR importing dependencies:")
+        log("[Describe] ERROR importing dependencies:")
         log(traceback.format_exc())
         return 1
 
@@ -341,10 +341,10 @@ def main():
     cache_kw = {"cache_dir": args.cache_dir} if args.cache_dir else {}
 
     free_mb = _free_vram_mb()
-    log(f"[JoyCaption] device={device} "
+    log(f"[Describe] device={device} "
         f"vram_free={'unknown' if free_mb is None else str(free_mb) + 'MB'} "
         f"torch={torch.__version__} transformers={_transformers_version()}")
-    log(f"[JoyCaption] cache_dir={args.cache_dir or 'auto (Hugging Face default)'}")
+    log(f"[Describe] cache_dir={args.cache_dir or 'auto (Hugging Face default)'}")
 
     try:
         processor = AutoProcessor.from_pretrained(model_id, **cache_kw)
@@ -376,15 +376,15 @@ def main():
                     **cache_kw,
                 )
                 loaded_4bit = True
-                log("[JoyCaption] Loaded in 4-bit NF4.")
+                log("[Describe] Loaded in 4-bit NF4.")
             except Exception:
-                log("[JoyCaption] 4-bit load failed:")
+                log("[Describe] 4-bit load failed:")
                 log(traceback.format_exc())
                 # Falling through to bf16 silently was the old behaviour, and on a
                 # card that can't hold ~17GB it doesn't fail — it spills to shared
                 # memory and crawls, which looks identical to a hang. Fail fast.
                 if free_mb is not None and free_mb < _BF16_MIN_FREE_MB:
-                    log(f"[JoyCaption] ERROR: only {free_mb}MB VRAM free; the "
+                    log(f"[Describe] ERROR: only {free_mb}MB VRAM free; the "
                         f"unquantized fallback needs ~{_BF16_MIN_FREE_MB}MB and would "
                         f"run unusably slowly. Fix the 4-bit load (is bitsandbytes "
                         f"installed?) or pick a smaller model in Setup.")
@@ -395,13 +395,13 @@ def main():
             ).to(device)
         model.eval()
     except Exception:
-        log(f"[JoyCaption] ERROR loading model {model_id}:")
+        log(f"[Describe] ERROR loading model {model_id}:")
         log(traceback.format_exc())
-        log("[JoyCaption] Full detail is in logs/caption.log.")
+        log("[Describe] Full detail is in logs/caption.log.")
         return 1
 
     from core.caption_clean import clean_caption
-    log(f"[JoyCaption] Model ready on {device} ({'4-bit' if loaded_4bit else 'bf16'}). "
+    log(f"[Describe] Model ready on {device} ({'4-bit' if loaded_4bit else 'bf16'}). "
         f"Captioning {len(todo)} image(s)…")
 
     # JoyCaption (llava) inserts the image placeholder itself from a plain-text
@@ -446,15 +446,15 @@ def main():
             ).strip()
             caption = clean_caption(caption)
             if not caption:
-                log(f"[JoyCaption] SKIP {img.name}: no caption produced (hit {args.max_time:.0f}s cap?).")
+                log(f"[Describe] SKIP {img.name}: no caption produced (hit {args.max_time:.0f}s cap?).")
                 continue
             img.with_suffix(args.ext).write_text(caption, encoding="utf-8")
             done += 1
-            log(f"[JoyCaption] ({done}/{len(todo)}) {img.name}: {caption[:60]}…")
+            log(f"[Describe] ({done}/{len(todo)}) {img.name}: {caption[:60]}…")
         except Exception as e:
-            log(f"[JoyCaption] ERROR on {img.name}: {e}")
+            log(f"[Describe] ERROR on {img.name}: {e}")
 
-    log(f"[JoyCaption] Done. Wrote {done} caption(s).")
+    log(f"[Describe] Done. Wrote {done} caption(s).")
     return 0
 
 

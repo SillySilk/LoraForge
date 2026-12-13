@@ -1,13 +1,13 @@
 """Parse per-image progress out of the captioning workers' log_line stream.
 
 The slow steps print lines like:
-  [JoyCaption] (3/12) aria_03.png: <caption>…
+  [Describe] (3/12) aria_03.png: <caption>…
 This turns one such line into a ProgressTick; anything else returns None.
 """
 import re
 from dataclasses import dataclass
 
-_PHASES = {"tagger": "Tag", "joycaption": "Describe"}
+_PHASES = {"tagger": "Tag", "describe": "Describe", "joycaption": "Describe"}
 _PREFIX_RE = re.compile(r"^\[(\w+)\]")
 # (n/N) then the filename up to the first colon (Windows filenames can't contain ':')
 _PROG_RE = re.compile(r"\((\d+)\s*/\s*(\d+)\)\s+(.+?):")

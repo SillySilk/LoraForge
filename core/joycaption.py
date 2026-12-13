@@ -107,7 +107,7 @@ class JoyCaptionProcess(QObject):
         self._process.finished.connect(self._on_finished)
 
         self._process.start(python, args)
-        self.log_line.emit(f"[JoyCaption] {python} {' '.join(args)}")
+        self.log_line.emit(f"[Describe] {python} {' '.join(args)}")
 
     def stop(self):
         if self._process and self._process.state() != QProcess.NotRunning:
@@ -130,5 +130,5 @@ class JoyCaptionProcess(QObject):
     def _on_finished(self, exit_code: int, _status):
         success = exit_code == 0
         msg = "completed successfully" if success else f"failed (exit code {exit_code})"
-        self.log_line.emit(f"[JoyCaption] Captioning {msg}.")
+        self.log_line.emit(f"[Describe] Captioning {msg}.")
         self.finished.emit(success)

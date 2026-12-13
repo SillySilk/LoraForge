@@ -1564,7 +1564,7 @@ class DatasetTab(QWidget):
                 "They now appear in the caption boxes and will be used for training."
             )
         else:
-            QMessageBox.warning(self, "Captioning Failed", "JoyCaption exited with an error. Check the log above.")
+            QMessageBox.warning(self, "Captioning Failed", "The describe model exited with an error. Check the log above.")
 
     def _refresh_all_captions(self):
         """Re-read caption files and update all card widgets."""

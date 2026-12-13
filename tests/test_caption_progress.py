@@ -27,3 +27,8 @@ def test_skip_and_garbage_and_empty_are_none():
     assert parse_progress("[JoyCaption] SKIP aria.png: no caption produced") is None
     assert parse_progress("random output line") is None
     assert parse_progress("") is None
+
+
+def test_describe_prefix_is_the_describe_phase():
+    t = parse_progress("[Describe] (2/9) aria_02.png: a woman in a garden…")
+    assert (t.phase, t.done, t.total, t.filename) == ("Describe", 2, 9, "aria_02.png")

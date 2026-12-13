@@ -5,6 +5,7 @@ rule: nothing here also exists on Home. The image is copied into a private temp 
 and the normal CaptionRunner chain runs there, so the image's own folder is untouched
 until the user presses Save.
 """
+import json
 import shutil
 import tempfile
 from pathlib import Path
@@ -29,11 +30,16 @@ from core import caption_policy as cp
 from core.caption_rules import parse_rules
 from core.caption_runner import CaptionJob, CaptionRunner, chain_for_style
 from core.describe_models import read_describe_defaults
+from core.moss_layout import validate_draft
+from core.moss_layout_process import (MossLayoutProcess, layout_model_problem,
+                                      layout_model_warning)
 from core.settings import SETTINGS_APP, SETTINGS_ORG, AppSettings
 from core.tagger import TAGGER_MODELS, read_tagger_defaults
 
+LAYOUT_STYLE = "moss-layout"   # Caption tab only; not a core.models caption style
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
-_STYLE_LABELS = [("Prose + tags", "prose+tags"), ("Prose only", "prose"), ("Tags only", "tags")]
+_STYLE_LABELS = [("Prose + tags", "prose+tags"), ("Prose only", "prose"), ("Tags only", "tags"),
+                 ("MOSS Layout (JSON)", LAYOUT_STYLE)]
 _KEY_DIR = "caption_tab/last_dir"
 _KEY_STYLE = "caption_tab/style"
 
@@ -47,6 +53,21 @@ def stage_image(image_path: str) -> str:
     folder = tempfile.mkdtemp(prefix="af_caption_")
     shutil.copy2(image_path, Path(folder) / Path(image_path).name)
     return folder
+
+
+def layout_result_path(image: str) -> Path:
+    """Where an image's MOSS Layout draft lives: <stem>.layout.json beside it."""
+    return Path(image).with_suffix(".layout.json")
+
+
+def check_layout_text(text: str):
+    """(draft, "") when the text is a layout the extension will load, else (None, reason)."""
+    try:
+        draft = json.loads(text)
+    except ValueError as e:
+        return None, f"the layout is not valid JSON ({e})"
+    problem = validate_draft(draft)
+    return (None, problem) if problem else (draft, "")
 
 
 def read_result(folder: str, image_name: str) -> str:
@@ -122,6 +143,10 @@ class CaptionTab(QWidget):
         self._runner = CaptionRunner(self)
         self._runner.log_line.connect(self._on_log)
         self._runner.finished.connect(self._on_finished)
+        self._layout = MossLayoutProcess(self)
+        self._layout.log_line.connect(self._on_log)
+        self._layout.finished.connect(self._on_layout_finished)
+        self._layout_out = ""
         self._build_ui()
 
     # ---- public -----------------------------------------------------------
@@ -134,7 +159,13 @@ class CaptionTab(QWidget):
         self._gpu_busy_check = fn
 
     def is_busy(self) -> bool:
-        return self._runner.is_running()
+        return self._runner.is_running() or self._layout.is_running()
+
+    def _is_layout(self) -> bool:
+        return self._style.currentData() == LAYOUT_STYLE
+
+    def _result_path(self, image: str) -> Path:
+        return layout_result_path(image) if self._is_layout() else Path(image).with_suffix(".txt")
 
     def load_image(self, path: str, pasted: bool = False):
         if self.is_busy() or not is_image(path) or not Path(path).is_file():
@@ -146,10 +177,10 @@ class CaptionTab(QWidget):
         self._drop.show_image(path)
         self._path_label.setText(
             "Pasted image — Save asks where to keep it." if pasted else path)
-        self._save_btn.setText("Save image + .txt…" if pasted else "Save .txt next to image")
+        self._sync_style_ui()
         if not pasted:
             QSettings(SETTINGS_ORG, SETTINGS_APP).setValue(_KEY_DIR, str(Path(path).parent))
-        existing = Path(path).with_suffix(".txt")
+        existing = self._result_path(path)
         self._result.setPlainText(
             existing.read_text(encoding="utf-8", errors="replace").strip()
             if existing.is_file() else "")
@@ -227,6 +258,7 @@ class CaptionTab(QWidget):
         self._style.currentIndexChanged.connect(
             lambda: QSettings(SETTINGS_ORG, SETTINGS_APP).setValue(
                 _KEY_STYLE, self._style.currentData()))
+        self._style.currentIndexChanged.connect(lambda: self._sync_style_ui())
         opts.addWidget(self._style)
         opts.addSpacing(12)
         opts.addWidget(QLabel("Name"))
@@ -241,7 +273,7 @@ class CaptionTab(QWidget):
         self._run_btn.clicked.connect(self._start)
         self._stop_btn = QPushButton("■  Stop")
         self._stop_btn.setObjectName("btn_stop")
-        self._stop_btn.clicked.connect(self._runner.stop)
+        self._stop_btn.clicked.connect(self._stop)
         run_row.addWidget(self._run_btn)
         run_row.addWidget(self._stop_btn)
         self._status = QLabel("")
@@ -276,6 +308,13 @@ class CaptionTab(QWidget):
                                 "border: 1px solid #2a2a1e; border-radius: 5px;")
         right.addWidget(self._log)
         layout.addLayout(right, 1)
+        self._sync_style_ui()
+
+    def _sync_style_ui(self):
+        """Save's wording follows the style: a layout saves .layout.json, not .txt."""
+        ext = ".layout.json" if self._is_layout() else ".txt"
+        self._save_btn.setText(f"Save image + {ext}…" if self._pasted
+                               else f"Save {ext} next to image")
         self._refresh_buttons()
 
     def _refresh_buttons(self):
@@ -306,6 +345,9 @@ class CaptionTab(QWidget):
         if not self._sdscripts_path:
             self._status.setText("Set the sd-scripts path in Setup first.")
             return
+        if self._is_layout():
+            self._start_layout()
+            return
         model_index, threshold, _ = read_tagger_defaults()
         _label, tagger_id, use_onnx = TAGGER_MODELS[model_index]
         describe_id, describe_cache, _ = read_describe_defaults()
@@ -332,6 +374,45 @@ class CaptionTab(QWidget):
             self._cleanup()
         self._refresh_buttons()
 
+    def _start_layout(self):
+        describe_id, describe_cache, _ = read_describe_defaults()
+        problem = layout_model_problem(describe_id)
+        if problem:
+            self._status.setText(f"Can't start: {problem}")
+            return
+        self._log.clear()
+        warning = layout_model_warning(describe_id)
+        if warning:
+            self._log.append(f"[Layout] {warning}")
+        self._work_dir = stage_image(self._image)
+        staged = str(Path(self._work_dir) / Path(self._image).name)
+        self._layout_out = str(layout_result_path(staged))
+        self._status.setText("Making the layout… (the first run loads the model)")
+        self._layout.start(self._sdscripts_path, staged, self._layout_out,
+                           model_id=describe_id, cache_dir=describe_cache or "",
+                           name=self._name.text().strip())
+        self._refresh_buttons()
+
+    def _stop(self):
+        self._runner.stop()
+        self._layout.stop()
+
+    def _on_layout_finished(self, ok: bool):
+        text = ""
+        if ok:
+            try:
+                text = Path(self._layout_out).read_text(encoding="utf-8").strip()
+            except OSError:
+                text = ""
+        if text:
+            self._result.setPlainText(text)
+            self._status.setText("Done. Edit it, then Save or Send.")
+        else:
+            self._status.setText("The layout stopped or failed — see the log.")
+        self._layout_out = ""
+        self._cleanup()
+        self._refresh_buttons()
+
     def _on_log(self, line: str):
         self._log.append(line)
 
@@ -346,11 +427,18 @@ class CaptionTab(QWidget):
         self._refresh_buttons()
 
     def _save(self):
+        content = self._result.toPlainText().strip()
+        if self._is_layout():
+            draft, problem = check_layout_text(content)
+            if draft is None:
+                self._status.setText(f"Can't save: {problem}")
+                return
+            content = json.dumps(draft, indent=2, ensure_ascii=False)
         if self._pasted and not self._keep_pasted_image():
             return
-        txt = Path(self._image).with_suffix(".txt")
+        txt = self._result_path(self._image)
         try:
-            txt.write_text(self._result.toPlainText().strip() + "\n", encoding="utf-8")
+            txt.write_text(content + "\n", encoding="utf-8")
         except OSError as e:
             self._status.setText(f"Save failed: {e}")
             return

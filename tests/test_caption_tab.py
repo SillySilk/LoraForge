@@ -136,3 +136,69 @@ def test_save_pasted_image_writes_image_and_caption(tmp_path, monkeypatch):
     assert dest.is_file()
     assert (tmp_path / "pasted_cat.txt").read_text(encoding="utf-8") == "a red square\n"
     assert Path(tab._image) == dest and not tab._pasted
+
+
+# ---- MOSS Layout (JSON) style -------------------------------------------------
+
+import json as _json
+
+_DRAFT = {"width": 1024, "height": 1024, "bbox_coord_space": "abs", "bbox_format": "xyxy",
+          "summary": {"caption": "A red square on black."},
+          "items": [{"label": "object", "caption": "A red square.", "bbox": [100, 100, 400, 400]}]}
+
+
+def _layout_tab():
+    tab = ct.CaptionTab()
+    tab._style.setCurrentIndex(tab._style.findData("moss-layout"))
+    return tab
+
+
+def _reset_style(tab):
+    tab._style.setCurrentIndex(tab._style.findData("prose+tags"))  # QSettings is the real one
+
+
+def test_layout_style_listed():
+    tab = ct.CaptionTab()
+    assert tab._style.findData("moss-layout") >= 0
+
+
+def test_layout_save_writes_sidecar(tmp_path):
+    src = _png(tmp_path / "f.png")
+    tab = _layout_tab()
+    try:
+        tab.load_image(str(src))
+        assert tab._save_btn.text() == "Save .layout.json next to image"
+        tab._result.setPlainText(_json.dumps(_DRAFT))
+        tab._save()
+        saved = tmp_path / "f.layout.json"
+        assert _json.loads(saved.read_text(encoding="utf-8")) == _DRAFT
+        assert not (tmp_path / "f.txt").exists()
+    finally:
+        _reset_style(tab)
+
+
+def test_layout_save_refuses_invalid_json(tmp_path):
+    src = _png(tmp_path / "g.png")
+    tab = _layout_tab()
+    try:
+        tab.load_image(str(src))
+        tab._result.setPlainText("{not json")
+        tab._save()
+        assert not (tmp_path / "g.layout.json").exists()
+        assert "Can't save" in tab._status.text()
+    finally:
+        _reset_style(tab)
+
+
+def test_layout_refuses_joycaption(tmp_path, monkeypatch):
+    monkeypatch.setattr(ct, "read_describe_defaults",
+                        lambda: ("fancyfeast/llama-joycaption-beta-one-hf-llava", "", "Joy"))
+    tab = _layout_tab()
+    try:
+        tab.set_sdscripts_path(str(tmp_path))
+        tab.load_image(str(_png(tmp_path / "h.png")))
+        tab._start()
+        assert not tab.is_busy()
+        assert "JoyCaption" in tab._status.text()
+    finally:
+        _reset_style(tab)

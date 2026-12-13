@@ -233,3 +233,26 @@ def test_send_uses_forge_api(tmp_path, monkeypatch):
         assert tab._status.text() == "Sent to MOSS Layout in Forge."
     finally:
         _reset_style(tab)
+
+
+def test_style_switch_reloads_that_styles_file(tmp_path):
+    src = _png(tmp_path / "n.png")
+    (tmp_path / "n.txt").write_text("training caption", encoding="utf-8")
+    tab = _layout_tab()
+    try:
+        tab.load_image(str(src))
+        tab._result.setPlainText(_json.dumps(_DRAFT))
+        tab._style.setCurrentIndex(tab._style.findData("prose"))
+        assert tab._result.toPlainText() == "training caption"
+        tab._save()
+        assert (tmp_path / "n.txt").read_text(encoding="utf-8") == "training caption\n"
+    finally:
+        _reset_style(tab)
+
+
+def test_style_locked_while_busy(tmp_path, monkeypatch):
+    tab = ct.CaptionTab()
+    tab.load_image(str(_png(tmp_path / "p.png")))
+    monkeypatch.setattr(tab._layout, "is_running", lambda: True)
+    tab._refresh_buttons()
+    assert not tab._style.isEnabled()

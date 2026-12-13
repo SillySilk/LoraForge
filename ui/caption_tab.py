@@ -259,7 +259,7 @@ class CaptionTab(QWidget):
         self._style.currentIndexChanged.connect(
             lambda: QSettings(SETTINGS_ORG, SETTINGS_APP).setValue(
                 _KEY_STYLE, self._style.currentData()))
-        self._style.currentIndexChanged.connect(lambda: self._sync_style_ui())
+        self._style.currentIndexChanged.connect(lambda: self._on_style_changed())
         opts.addWidget(self._style)
         opts.addSpacing(12)
         opts.addWidget(QLabel("Name"))
@@ -317,6 +317,18 @@ class CaptionTab(QWidget):
         layout.addLayout(right, 1)
         self._sync_style_ui()
 
+    def _on_style_changed(self):
+        """Show the chosen style's own file, so Save never writes one style's result
+        into another's file (a layout into the training .txt)."""
+        self._sync_style_ui()
+        if not self._image:
+            return
+        existing = self._result_path(self._image)
+        self._result.setPlainText(
+            existing.read_text(encoding="utf-8", errors="replace").strip()
+            if existing.is_file() else "")
+        self._status.setText("")
+
     def _sync_style_ui(self):
         """Save's wording follows the style: a layout saves .layout.json, not .txt."""
         ext = ".layout.json" if self._is_layout() else ".txt"
@@ -331,6 +343,7 @@ class CaptionTab(QWidget):
         self._stop_btn.setEnabled(busy)
         self._copy_btn.setEnabled(has_text)
         self._save_btn.setEnabled(has_text and bool(self._image) and not busy)
+        self._style.setEnabled(not busy)
         self._send_btn.setVisible(self._is_layout())
         self._send_btn.setEnabled(has_text and bool(self._image) and not busy)
 

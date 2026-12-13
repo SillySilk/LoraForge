@@ -168,3 +168,9 @@ def test_find_mmproj_finds_the_vision_file_beside_the_model(tmp_path):
 def test_gguf_entry_is_a_curated_choice():
     from core.describe_models import GGUF_REPO_ID
     assert entry_for_repo(GGUF_REPO_ID) is not None
+
+
+def test_moss_is_the_default_style_and_listed_first():
+    from core.describe_models import DEFAULT_STYLE, DESCRIBE_STYLES
+    from core.settings import DEFAULTS
+    assert DEFAULT_STYLE == "moss" == DESCRIBE_STYLES[0][0] == DEFAULTS["describe_style"]

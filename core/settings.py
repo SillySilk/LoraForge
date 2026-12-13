@@ -118,7 +118,7 @@ DEFAULTS = {
     "describe_gguf_model": "",
     "describe_gguf_mmproj": "",
     # Which describe instruction to send (core.describe_models.DESCRIBE_STYLES).
-    "describe_style": "formal",
+    "describe_style": "moss",
     "default_train_text_encoder": False,
     # Advanced training (Anima-honored only)
     "weighting_scheme": "sigmoid",

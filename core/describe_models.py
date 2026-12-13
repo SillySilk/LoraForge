@@ -39,18 +39,19 @@ GGUF_REPO_ID = "gguf:local"
 # FORMAT_RULE is added to every one, and a character's name is added after that
 # (core.characters.describe_prompt_for_image).
 DESCRIBE_STYLES = [
-    ("formal", "Detailed prose — the classic JoyCaption caption",
-     "Write a descriptive caption for this image in a formal tone."),
     ("moss", "Long natural language — MOSS-Image and other LLM-encoder models",
      "Write a long, detailed descriptive caption for this image as one paragraph of "
      "plain prose. Describe the subject first (appearance, hair, clothing, pose and "
      "expression), then the setting, background, lighting, colours, camera angle and "
      "art style. Describe only what is visible."),
+    ("formal", "Detailed prose — the classic JoyCaption caption",
+     "Write a descriptive caption for this image in a formal tone."),
     ("short", "Short natural language — one or two sentences (SDXL, Flux)",
      "Write a short descriptive caption for this image in one or two plain sentences: "
      "the subject, what they are doing, and the setting."),
 ]
-DEFAULT_STYLE = DESCRIBE_STYLES[0][0]
+# MOSS-Image is what gets trained most; its Qwen text encoder wants long prose.
+DEFAULT_STYLE = "moss"
 
 # General chat models wrap a caption in headings and notes; ask them not to.
 # core.caption_clean strips whatever gets through anyway.

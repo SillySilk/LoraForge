@@ -31,3 +31,15 @@ def _destroy_leaked_widgets():
 def _destroy_widgets_after_each_module():
     yield
     _destroy_leaked_widgets()
+
+
+@pytest.fixture(autouse=True)
+def _no_blocking_message_boxes(monkeypatch):
+    """A QMessageBox built by hand and exec()'d blocks forever under the offscreen
+    platform, since nobody can click it. Whether one appears can hang on the
+    machine's own saved settings (the "Name your characters?" prompt fires while
+    prompt_name_characters is unset), so a suite that passed one day hung the next.
+    Every such box now returns at once with nothing clicked; a test that wants a
+    specific answer patches exec itself."""
+    from PySide6.QtWidgets import QMessageBox
+    monkeypatch.setattr(QMessageBox, "exec", lambda self, *a, **k: 0)

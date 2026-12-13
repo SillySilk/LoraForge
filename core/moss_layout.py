@@ -198,3 +198,79 @@ def crop_rect(box, width: int, height: int, margin: float = 0.10) -> list:
     mx, my = (x2 - x1) * margin, (y2 - y1) * margin
     return [max(0, int(x1 - mx)), max(0, int(y1 - my)),
             min(width, int(math.ceil(x2 + mx))), min(height, int(math.ceil(y2 + my)))]
+
+
+def make_layout(image, ask, name: str = "", log=print):
+    """The two passes: find and box things, then describe each box and the whole
+    picture. `ask(image, prompt, max_tokens) -> str` is the describe model. Returns a
+    valid draft, or None with the reason logged; boxes are never made up."""
+    from core.caption_clean import clean_caption
+
+    iw, ih = image.size
+    width, height = canvas_size(iw, ih)
+    try:
+        found = parse_find_reply(ask(image, FIND_PROMPT, 1024))
+    except LayoutError as e:
+        log(f"[Layout] the find pass failed: {e}")
+        return None
+    boxed = []
+    for entry in found:
+        box = to_canvas_box(entry["bbox_2d"], width, height)
+        if box is None:
+            log(f"[Layout] dropped a box too small to use: {entry['name']}")
+            continue
+        boxed.append((entry, box))
+    if not boxed:
+        log("[Layout] no usable boxes in this image; no layout written.")
+        return None
+    if len(boxed) > MAX_ITEMS:
+        area = lambda eb: (eb[1][2] - eb[1][0]) * (eb[1][3] - eb[1][1])
+        keep = set(id(eb) for eb in sorted(boxed, key=area, reverse=True)[:MAX_ITEMS])
+        log(f"[Layout] kept the {MAX_ITEMS} largest of {len(boxed)} boxes.")
+        boxed = [eb for eb in boxed if id(eb) in keep]
+
+    named = None
+    if name.strip():
+        chars = [eb for eb in boxed if eb[0]["label"] == "character"]
+        if chars:
+            named = max(chars, key=lambda eb: (eb[1][2] - eb[1][0]) * (eb[1][3] - eb[1][1]))
+
+    sx, sy = iw / width, ih / height
+    items = []
+    for eb in boxed:
+        entry, box = eb
+        x1, y1, x2, y2 = crop_rect(box, width, height)
+        crop = image.crop((int(x1 * sx), int(y1 * sy),
+                           max(int(x1 * sx) + 1, int(round(x2 * sx))),
+                           max(int(y1 * sy) + 1, int(round(y2 * sy)))))
+        if entry["label"] == "text":
+            prompt = TEXT_BOX_PROMPT.format(text=entry["text"])
+        else:
+            prompt = BOX_PROMPT.format(label=entry["label"], name=entry["name"])
+        if eb is named:
+            prompt += f" This character is {name.strip()}; call them {name.strip()}."
+        caption = clean_caption(ask(crop, prompt, 256))
+        if not caption:
+            log(f"[Layout] no caption for {entry['name']}; box left out.")
+            continue
+        item = {"label": entry["label"], "caption": caption, "bbox": box}
+        if "text" in entry:
+            item["text"] = entry["text"]
+        items.append(item)
+        log(f"[Layout] ({len(items)}/{len(boxed)}) {entry['label']}: {caption[:60]}")
+    if not items:
+        log("[Layout] no box got a caption; no layout written.")
+        return None
+    try:
+        summary = parse_summary_reply(ask(image, SUMMARY_PROMPT, 512))
+    except LayoutError as e:
+        log(f"[Layout] the summary pass failed: {e}")
+        return None
+    if not summary["meta"]:
+        del summary["meta"]
+    draft = build_draft(width, height, summary, items)
+    problem = validate_draft(draft)
+    if problem:
+        log(f"[Layout] the layout failed its check: {problem}")
+        return None
+    return draft

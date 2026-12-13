@@ -99,3 +99,51 @@ def test_draft_compiles_in_extension_js(tmp_path):
                          capture_output=True, text=True, encoding="utf-8")
     assert out.returncode == 0, out.stderr
     assert "abs_centralized" in out.stdout
+
+
+# ---- two-pass make_layout ---------------------------------------------------
+
+def _image(w=800, h=600):
+    from PIL import Image
+    return Image.new("RGB", (w, h), (120, 90, 60))
+
+
+class _FakeAsk:
+    """Replies by prompt kind; records every prompt it was asked."""
+
+    def __init__(self, find_reply):
+        self.find_reply = find_reply
+        self.prompts = []
+
+    def __call__(self, image, prompt, max_tokens):
+        self.prompts.append(prompt)
+        if prompt == ml.FIND_PROMPT:
+            return self.find_reply
+        if prompt == ml.SUMMARY_PROMPT:
+            return '{"caption": "A cosy watercolor kitchen.", "meta": ["watercolor"], "canvas": "single"}'
+        return "A close look at this part of the picture."
+
+
+def test_make_layout_with_fake_ask():
+    ask = _FakeAsk('[{"label":"character","name":"cook","bbox_2d":[100,100,500,900]},'
+                   '{"label":"text","name":"sign","bbox_2d":[600,50,900,200],"text":"OPEN"}]')
+    img = _image()
+    d = ml.make_layout(img, ask)
+    assert ml.validate_draft(d) == ""
+    assert len(d["items"]) == 2
+    assert next(i for i in d["items"] if i["label"] == "text")["text"] == "OPEN"
+    assert (d["width"], d["height"]) == ml.canvas_size(*img.size)
+
+
+def test_make_layout_names_largest_character():
+    ask = _FakeAsk('[{"label":"character","name":"a","bbox_2d":[0,0,200,300]},'
+                   '{"label":"character","name":"b","bbox_2d":[300,0,1000,1000]}]')
+    ml.make_layout(_image(), ask, name="Mira")
+    box_prompts = [p for p in ask.prompts if p not in (ml.FIND_PROMPT, ml.SUMMARY_PROMPT)]
+    assert [("Mira" in p) for p in box_prompts] == [False, True]
+
+
+def test_make_layout_none_when_no_boxes():
+    lines = []
+    assert ml.make_layout(_image(), _FakeAsk("[]"), log=lines.append) is None
+    assert any("no usable boxes" in line for line in lines)

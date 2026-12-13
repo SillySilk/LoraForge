@@ -318,7 +318,8 @@ def main():
         return 1
     from core import characters
 
-    if args.gguf_model:
+    # "gguf:local" is the Setup choice, not a repo: never let it reach transformers.
+    if args.gguf_model or args.llama_server or args.model_id == "gguf:local":
         return run_gguf(args, todo, cast, characters)
 
     model_id = args.model_id

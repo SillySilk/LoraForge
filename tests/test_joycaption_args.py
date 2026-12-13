@@ -47,3 +47,12 @@ def test_run_inputs_keep_a_caller_prompt_and_skip_gguf_for_hf_models():
     s = _FakeSettings(describe_style="moss", describe_gguf_model="m.gguf")
     out = joycaption.resolve_run_inputs("Say hi.", "org/model", s)
     assert out["prompt"] == "Say hi." and out["gguf_model"] == ""
+
+
+def test_gguf_choice_with_unset_files_still_routes_to_llama_cpp():
+    from core import describe_models as dm
+    s = _FakeSettings(describe_gguf_model="", describe_gguf_mmproj="")
+    extra = joycaption.resolve_run_inputs("", dm.GGUF_REPO_ID, s)
+    args = joycaption.build_args("run.py", "C:/ds", model_id=dm.GGUF_REPO_ID, **{
+        k: extra[k] for k in ("gguf_model", "gguf_mmproj", "llama_server")})
+    assert any(a.startswith("--llama_server=") for a in args)

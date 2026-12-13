@@ -28,8 +28,10 @@ def build_args(script: str, image_folder: str, ext: str = ".nl", overwrite: bool
     # The LoRA's subject type: decides whether a name may name a person.
     if subject.strip():
         args.append(f"--subject={subject.strip().lower()}")
-    # A local GGUF runs through llama.cpp instead of transformers.
-    if gguf_model.strip():
+    # A local GGUF runs through llama.cpp instead of transformers. The flags go even
+    # when a file is unset, so the script names the gap instead of handing the
+    # "gguf:local" placeholder to Hugging Face as if it were a repo.
+    if gguf_model.strip() or llama_server.strip():
         args += [f"--gguf_model={gguf_model.strip()}",
                  f"--gguf_mmproj={gguf_mmproj.strip()}",
                  f"--llama_server={llama_server.strip()}"]

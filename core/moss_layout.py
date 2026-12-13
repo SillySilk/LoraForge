@@ -68,27 +68,74 @@ def to_canvas_box(b, width: int, height: int):
     return px
 
 
+def _strip_thinking(text: str) -> str:
+    """The reply after any thinking: up to a closing </think> (the template may hold
+    the opening tag), and an unclosed <think> to the end (cut off by the budget)."""
+    s = text or ""
+    if "</think>" in s:
+        s = s.rsplit("</think>", 1)[1]
+    return re.sub(r"<think>.*", "", s, flags=re.S)
+
+
+def _json_sources(text: str) -> list:
+    """Fenced code blocks first, then the whole reply with fences removed."""
+    s = _strip_thinking(text)
+    fenced = re.findall(r"```(?:json)?\s*(.*?)```", s, flags=re.S)
+    return fenced + [re.sub(r"```(?:json)?", "", s)]
+
+
+def _json_values(src: str) -> list:
+    """Every JSON object or list in `src`, left to right, none nested in another."""
+    decoder = json.JSONDecoder()
+    out, i = [], 0
+    while i < len(src):
+        if src[i] in "[{":
+            try:
+                value, end = decoder.raw_decode(src, i)
+                out.append(value)
+                i = end
+                continue
+            except ValueError:
+                pass
+        i += 1
+    return out
+
+
 def extract_json(text: str):
     """The first JSON object or list in a model reply (thinking and code fences ignored)."""
-    s = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S)
-    s = re.sub(r"```(?:json)?", "", s)
-    decoder = json.JSONDecoder()
-    for i, ch in enumerate(s):
-        if ch in "[{":
-            try:
-                return decoder.raw_decode(s[i:])[0]
-            except ValueError:
-                continue
+    for src in _json_sources(text):
+        values = _json_values(src)
+        if values:
+            return values[0]
     raise LayoutError("the model's reply holds no JSON")
+
+
+def _box_list(values: list):
+    """The list of box entries among a reply's JSON values, or None."""
+    for v in values:
+        if isinstance(v, list) and v and all(isinstance(e, dict) for e in v):
+            return v
+        if isinstance(v, dict) and "bbox_2d" in v:      # one object, or JSON Lines
+            return [d for d in values if isinstance(d, dict) and "bbox_2d" in d]
+        if isinstance(v, dict):
+            inner = next((x for x in v.values() if isinstance(x, list) and x
+                          and all(isinstance(e, dict) for e in x)), None)
+            if inner is not None:
+                return inner
+    if any(isinstance(v, list) and not v for v in values):
+        return []
+    return None
 
 
 def parse_find_reply(text: str) -> list:
     """The find pass's items: label, name, bbox_2d (0-1000) and text for text items."""
-    data = extract_json(text)
-    if isinstance(data, dict):
-        data = next((v for v in data.values() if isinstance(v, list)), [])
-    if not isinstance(data, list):
-        raise LayoutError("the find reply is not a list of boxes")
+    data = None
+    for src in _json_sources(text):
+        data = _box_list(_json_values(src))
+        if data is not None:
+            break
+    if data is None:
+        raise LayoutError("the find reply holds no list of boxes")
     out = []
     for entry in data:
         if not isinstance(entry, dict) or entry.get("label") not in LABELS:
@@ -111,7 +158,11 @@ def parse_find_reply(text: str) -> list:
 
 
 def parse_summary_reply(text: str) -> dict:
-    data = extract_json(text)
+    data = None
+    for src in _json_sources(text):
+        data = next((v for v in _json_values(src) if isinstance(v, dict)), None)
+        if data is not None:
+            break
     if not isinstance(data, dict):
         raise LayoutError("the summary reply is not a JSON object")
     caption = str(data.get("caption") or "").strip()

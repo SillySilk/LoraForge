@@ -163,3 +163,33 @@ def test_reference_data_url_size(tmp_path):
     assert url.startswith("data:image/jpeg;base64,")
     img = Image.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1])))
     assert img.size == (1024, 624)
+
+
+# ---- replies the review found (2026-12-13) -------------------------------------
+
+_BOX = '{"label":"character","name":"g","bbox_2d":[120,340,560,900]}'
+
+
+def test_parse_find_reply_single_object():
+    assert len(ml.parse_find_reply(_BOX)) == 1
+
+
+def test_parse_find_reply_unclosed_think():
+    # thinking cut off before </think>: its bracket fragments are not boxes
+    with pytest.raises(ml.LayoutError):
+        ml.parse_find_reply("<think>The girl is at [120, 340, 560, 900] and")
+
+
+def test_parse_find_reply_closing_think_only():
+    reply = "she is at [120,340,560,900].</think>```json\n[" + _BOX + "]\n```"
+    assert len(ml.parse_find_reply(reply)) == 1
+
+
+def test_parse_find_reply_bracket_in_preface():
+    reply = "Coordinates on a [0, 1000] scale:\n```json\n[" + _BOX + "]\n```"
+    assert len(ml.parse_find_reply(reply)) == 1
+
+
+def test_parse_find_reply_json_lines():
+    reply = _BOX + "\n" + _BOX.replace('"g"', '"h"')
+    assert [i["name"] for i in ml.parse_find_reply(reply)] == ["g", "h"]

@@ -1212,13 +1212,17 @@ class SetupTab(QWidget):
         return g
 
     def _load_describe_settings(self):
-        idx = self._app.get("describe_model_index")
-        custom_row = self._describe_combo.count() - 1
-        self._describe_combo.setCurrentIndex(custom_row if idx == CUSTOM_INDEX else idx)
+        # Fill every box before selecting the model: selecting it saves the picker,
+        # and doing that first saved the still-empty boxes over the stored paths.
         self._describe_custom.setText(self._app.get("describe_model_custom_id"))
         self._describe_cache.setText(self._app.get("describe_cache_dir"))
         self._gguf_model_edit.setText(self._app.get("describe_gguf_model"))
         self._gguf_mmproj_edit.setText(self._app.get("describe_gguf_mmproj"))
+        idx = self._app.get("describe_model_index")
+        custom_row = self._describe_combo.count() - 1
+        self._describe_combo.blockSignals(True)
+        self._describe_combo.setCurrentIndex(custom_row if idx == CUSTOM_INDEX else idx)
+        self._describe_combo.blockSignals(False)
         style_at = self._describe_style_combo.findData(self._app.get("describe_style"))
         self._describe_style_combo.setCurrentIndex(max(style_at, 0))
         self._on_describe_changed()

@@ -457,3 +457,25 @@ def test_missing_script_wording_differs_for_anima_and_moss(tmp_path):
         "sd-scripts path does not contain anima_train_network.py (update sd-scripts).")
     ok, msg = s.is_environment_valid("moss")
     assert not ok and "(re-run install.bat)." in msg
+
+
+def test_opening_setup_keeps_saved_describe_paths(monkeypatch):
+    """Selecting the saved describe model saves the picker; that used to run before
+    the path boxes were filled, so every launch blanked the GGUF files (and the
+    custom repo ID / model folder)."""
+    from core.settings import AppSettings, DEFAULTS
+    from core.describe_models import DESCRIBE_MODELS, GGUF_REPO_ID
+    store = {
+        "describe_model_index": [r[1] for r in DESCRIBE_MODELS].index(GGUF_REPO_ID),
+        "describe_gguf_model": "D:/m/model.gguf",
+        "describe_gguf_mmproj": "D:/m/mmproj-model.gguf",
+        "describe_model_custom_id": "org/kept",
+        "describe_cache_dir": "D:/cache",
+    }
+    monkeypatch.setattr(AppSettings, "get", lambda self, k: store.get(k, DEFAULTS.get(k)))
+    monkeypatch.setattr(AppSettings, "set", lambda self, k, v: store.__setitem__(k, v))
+    SetupTab()
+    assert store["describe_gguf_model"] == "D:/m/model.gguf"
+    assert store["describe_gguf_mmproj"] == "D:/m/mmproj-model.gguf"
+    assert store["describe_model_custom_id"] == "org/kept"
+    assert store["describe_cache_dir"] == "D:/cache"

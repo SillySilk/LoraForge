@@ -15,7 +15,7 @@ the CPU torch that sd-scripts' `diffusers[torch]` would otherwise pull:
   5. onnx + onnxruntime-gpu + timm (WD14 tagger: onnx loads the model, ort runs it;
                                     timm is needed by the PixAI tagger's model code)
   6. triton-windows               (MOSS-Image kernels; last, so nothing re-pins around it)
-Then verifies the install. Windows-only. Pure helpers are unit-tested; see
+Then fetches the pinned llama.cpp engine (local GGUF captioning) and verifies the install. Windows-only. Pure helpers are unit-tested; see
 docs/superpowers/specs/2026-06-24-venv-install-design.md.
 """
 import os
@@ -34,6 +34,12 @@ MAX_PY = (3, 11)  # inclusive: 3.10 and 3.11 are both supported by the torch/sd-
 # MOSS-Image) so that even "Download ZIP" users get the capable code. Bump to adopt a newer kohya.
 SD_SCRIPTS_URL = "https://github.com/kohya-ss/sd-scripts.git"
 SD_SCRIPTS_COMMIT = "11d8cedd0c67b93a10f8b2d75f43554f6f12c794"
+
+
+# llama.cpp runs the local-GGUF describe choice (Setup → Describe model). Fetched as the
+# official prebuilt Windows CUDA release at this exact build; bump to adopt a newer one.
+LLAMA_CPP_BUILD = "b13171"
+LLAMA_CPP_RELEASES = "https://github.com/ggml-org/llama.cpp/releases/download"
 
 
 # ---- pure helpers (unit-tested) -------------------------------------------
@@ -85,6 +91,26 @@ def step_cwd(cmd, repo):
     if str(repo_p / "sd-scripts" / "requirements.txt") in cmd:
         return str(repo_p / "sd-scripts")
     return None
+
+
+def llama_cpp_urls(build: str, rtx50: bool):
+    """The two release zips (engine, CUDA runtime) for this card. Pure.
+    RTX 50-series needs the CUDA 13 build; 12.4 has no Blackwell kernels."""
+    cuda = "13.5" if rtx50 else "12.4"
+    base = f"{LLAMA_CPP_RELEASES}/{build}"
+    return [f"{base}/llama-{build}-bin-win-cuda-{cuda}-x64.zip",
+            f"{base}/cudart-llama-bin-win-cuda-{cuda}-x64.zip"]
+
+
+def llama_cpp_current(dest: str, build: str) -> bool:
+    """True when `dest` already holds this exact llama.cpp build."""
+    d = Path(dest)
+    marker = d / "BUILD.txt"
+    try:
+        return ((d / "llama-server.exe").is_file()
+                and marker.read_text(encoding="utf-8").strip() == build)
+    except OSError:
+        return False
 
 
 def needs_sd_scripts(repo: str) -> bool:
@@ -212,6 +238,34 @@ def ensure_sd_scripts():
             )
 
 
+def ensure_llama_cpp(rtx50: bool):
+    """Fetch the pinned llama.cpp engine into llama_cpp/. Not fatal: without it only
+    the local-GGUF describe choice is unavailable, and Setup says so."""
+    import shutil
+    import tempfile
+    import urllib.request
+    import zipfile
+    dest = REPO / "llama_cpp"
+    if llama_cpp_current(str(dest), LLAMA_CPP_BUILD):
+        return
+    print(f"\n>>> Fetching llama.cpp {LLAMA_CPP_BUILD} (local GGUF captioning)…", flush=True)
+    try:
+        if dest.exists():
+            shutil.rmtree(dest)
+        dest.mkdir()
+        with tempfile.TemporaryDirectory() as tmp:
+            for url in llama_cpp_urls(LLAMA_CPP_BUILD, rtx50):
+                zpath = Path(tmp) / url.rsplit("/", 1)[1]
+                urllib.request.urlretrieve(url, zpath)
+                with zipfile.ZipFile(zpath) as z:
+                    z.extractall(dest)
+        (dest / "BUILD.txt").write_text(LLAMA_CPP_BUILD, encoding="utf-8")
+        print(f"OK: llama.cpp {LLAMA_CPP_BUILD} in llama_cpp/")
+    except Exception as e:
+        print(f"\nWARNING: could not fetch llama.cpp ({e}). Captioning with a local GGUF "
+              "file won't work until install.bat is re-run; everything else is unaffected.")
+
+
 def detect_rtx50() -> bool:
     """Best-effort Blackwell detection (nvidia-smi via core.gpu_check). False on any
     failure — the cu121 default is the safe fallback for everything but 50-series."""
@@ -228,8 +282,8 @@ def detect_rtx50() -> bool:
     return False
 
 
-def install_all(venv_py: Path):
-    for cmd in pip_commands(str(venv_py), str(REPO), rtx50=detect_rtx50()):
+def install_all(venv_py: Path, rtx50: bool):
+    for cmd in pip_commands(str(venv_py), str(REPO), rtx50=rtx50):
         cwd = step_cwd(cmd, str(REPO))
         rc, out = _run_tee(cmd, cwd=cwd)
         if rc == 0:
@@ -284,7 +338,9 @@ def main():
     venv_dir = REPO / ".venv"
     venv_py = create_venv(sys.executable, venv_dir)
     ensure_sd_scripts()
-    install_all(venv_py)
+    rtx50 = detect_rtx50()
+    install_all(venv_py, rtx50)
+    ensure_llama_cpp(rtx50)
     verify(venv_py)
     print("\n" + "=" * 64)
     print("  Done. Launch the app with:  launch.bat")

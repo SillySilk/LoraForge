@@ -619,12 +619,13 @@ class HomeTab(QWidget):
 
     def refresh_describe_model(self):
         """Show which describe model a run will use. Setup owns the choice."""
-        from core.describe_models import model_is_present, read_describe_defaults
+        from core.describe_models import GGUF_REPO_ID, model_is_present, read_describe_defaults
         try:
             repo_id, _cache_dir, label = read_describe_defaults()
             short = label.split(" —")[0]
             if not model_is_present(repo_id):
-                short += "  ·  not downloaded yet"
+                short += ("  ·  pick its files on Setup" if repo_id == GGUF_REPO_ID
+                          else "  ·  not downloaded yet")
         except Exception:
             short = "—"
         self._describe_model_line.setText(f"Describe: {short}")

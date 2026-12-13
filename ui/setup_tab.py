@@ -31,7 +31,8 @@ from PySide6.QtWidgets import (
 
 from core.caption_rules import dump_rules, parse_rules
 from core.describe_models import (
-    CUSTOM_INDEX, DESCRIBE_MODELS, entry_for_repo, model_is_present,
+    CUSTOM_INDEX, DESCRIBE_MODELS, DESCRIBE_STYLES, GGUF_REPO_ID, entry_for_repo,
+    find_mmproj, gguf_problem, llama_server_path, model_is_present,
     read_describe_defaults, valid_repo_id,
 )
 from core.env import subprocess_python
@@ -1163,12 +1164,47 @@ class SetupTab(QWidget):
         cache_row.addWidget(cache_clear)
         v.addLayout(cache_row)
 
+        # The local-GGUF choice: a model file and its vision (mmproj) file.
+        self._gguf_rows = []
+        self._gguf_model_edit = QLineEdit()
+        self._gguf_mmproj_edit = QLineEdit()
+        for label, edit, hint_text, slot in (
+                ("GGUF model:", self._gguf_model_edit, "…/model-Q4_K_M.gguf",
+                 self._browse_gguf_model),
+                ("Vision file:", self._gguf_mmproj_edit, "…/mmproj-….gguf (found automatically)",
+                 self._browse_gguf_mmproj)):
+            row = QHBoxLayout()
+            lab = QLabel(label)
+            edit.setPlaceholderText(hint_text)
+            btn = QPushButton("Browse…")
+            btn.setFixedWidth(108)
+            btn.clicked.connect(slot)
+            edit.editingFinished.connect(self._on_describe_changed)
+            row.addWidget(lab)
+            row.addWidget(edit, 1)
+            row.addWidget(btn)
+            v.addLayout(row)
+            self._gguf_rows.append((lab, edit, btn))
+
+        style_row = QHBoxLayout()
+        style_row.addWidget(QLabel("Caption style:"))
+        self._describe_style_combo = QComboBox()
+        for key, label, _prompt in DESCRIBE_STYLES:
+            self._describe_style_combo.addItem(label, key)
+        self._describe_style_combo.setToolTip(
+            "What the describe model is asked to write. Every style also tells it to "
+            "reply with the caption only, and any heading or note it adds anyway is removed.")
+        style_row.addWidget(self._describe_style_combo, 1)
+        v.addLayout(style_row)
+
         self._describe_status = QLabel("")
         self._describe_status.setObjectName("label_field")
         self._describe_status.setWordWrap(True)
         v.addWidget(self._describe_status)
 
         self._describe_combo.currentIndexChanged.connect(self._on_describe_changed)
+        self._describe_style_combo.currentIndexChanged.connect(
+            lambda _i: self._app.set("describe_style", self._describe_style_combo.currentData()))
         self._describe_custom.editingFinished.connect(self._on_describe_changed)
         self._describe_cache.editingFinished.connect(self._on_describe_changed)
 
@@ -1181,7 +1217,32 @@ class SetupTab(QWidget):
         self._describe_combo.setCurrentIndex(custom_row if idx == CUSTOM_INDEX else idx)
         self._describe_custom.setText(self._app.get("describe_model_custom_id"))
         self._describe_cache.setText(self._app.get("describe_cache_dir"))
+        self._gguf_model_edit.setText(self._app.get("describe_gguf_model"))
+        self._gguf_mmproj_edit.setText(self._app.get("describe_gguf_mmproj"))
+        style_at = self._describe_style_combo.findData(self._app.get("describe_style"))
+        self._describe_style_combo.setCurrentIndex(max(style_at, 0))
         self._on_describe_changed()
+
+    def _browse_gguf_model(self):
+        start = self._gguf_model_edit.text().strip()
+        path, _ = QFileDialog.getOpenFileName(
+            self, "GGUF model file", start, "GGUF model (*.gguf)")
+        if not path:
+            return
+        self._gguf_model_edit.setText(path)
+        # The vision file is published beside the model; fill it when it's there.
+        mmproj = find_mmproj(path)
+        if mmproj:
+            self._gguf_mmproj_edit.setText(mmproj)
+        self._on_describe_changed()
+
+    def _browse_gguf_mmproj(self):
+        start = self._gguf_mmproj_edit.text().strip() or self._gguf_model_edit.text().strip()
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Vision (mmproj) file", start, "GGUF vision file (*.gguf)")
+        if path:
+            self._gguf_mmproj_edit.setText(path)
+            self._on_describe_changed()
 
     def _browse_describe_cache(self):
         d = QFileDialog.getExistingDirectory(
@@ -1211,8 +1272,26 @@ class SetupTab(QWidget):
         self._app.set("describe_model_index", index)
         self._app.set("describe_model_custom_id", custom_id)
         self._app.set("describe_cache_dir", explicit)
+        gguf_model = self._gguf_model_edit.text().strip()
+        gguf_mmproj = self._gguf_mmproj_edit.text().strip()
+        self._app.set("describe_gguf_model", gguf_model)
+        self._app.set("describe_gguf_mmproj", gguf_mmproj)
 
         repo_id, cache_dir, _label = read_describe_defaults(self._app)
+        is_gguf = repo_id == GGUF_REPO_ID
+        for lab, edit, btn in self._gguf_rows:
+            for w in (lab, edit, btn):
+                w.setVisible(is_gguf)
+        self._describe_cache.setEnabled(not is_gguf)
+        if is_gguf:
+            problem = gguf_problem(gguf_model, gguf_mmproj)
+            if not problem and not llama_server_path().is_file():
+                problem = "The llama.cpp engine is missing. Re-run install.bat to fetch it."
+            self._describe_status.setText(
+                f"⚠ {problem}" if problem else
+                f"{Path(gguf_model).name} runs through llama.cpp. Ready.")
+            self.describe_model_changed.emit()
+            return
         where = cache_dir or "Hugging Face cache (HF_HUB_CACHE / HF_HOME / ~/.cache)"
         parts = [f"{repo_id} → {where}",
                  "Already downloaded."

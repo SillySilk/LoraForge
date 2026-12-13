@@ -8,7 +8,8 @@ from utils.proc import apply_no_window
 
 def build_args(script: str, image_folder: str, ext: str = ".nl", overwrite: bool = False,
                prompt: str = "", model_id: str = "", cache_dir: str = "",
-               name: str = "", subject: str = "") -> list:
+               name: str = "", subject: str = "", gguf_model: str = "",
+               gguf_mmproj: str = "", llama_server: str = "") -> list:
     args = [script, image_folder, f"--ext={ext}"]
     if overwrite:
         args.append("--overwrite")
@@ -27,7 +28,28 @@ def build_args(script: str, image_folder: str, ext: str = ".nl", overwrite: bool
     # The LoRA's subject type: decides whether a name may name a person.
     if subject.strip():
         args.append(f"--subject={subject.strip().lower()}")
+    # A local GGUF runs through llama.cpp instead of transformers.
+    if gguf_model.strip():
+        args += [f"--gguf_model={gguf_model.strip()}",
+                 f"--gguf_mmproj={gguf_mmproj.strip()}",
+                 f"--llama_server={llama_server.strip()}"]
     return args
+
+
+def resolve_run_inputs(prompt: str, model_id: str, settings=None) -> dict:
+    """What a describe run needs beyond the caller's own arguments: the instruction
+    for the chosen style (when the caller gave none) and, for the local-GGUF choice,
+    its two files and the llama.cpp server. Settings own both choices."""
+    from core import describe_models as dm
+    from core.settings import AppSettings
+    s = settings or AppSettings()
+    out = {"prompt": prompt.strip() or dm.describe_instruction(s.get("describe_style")),
+           "gguf_model": "", "gguf_mmproj": "", "llama_server": ""}
+    if model_id.strip() == dm.GGUF_REPO_ID:
+        out.update(gguf_model=s.get("describe_gguf_model"),
+                   gguf_mmproj=s.get("describe_gguf_mmproj"),
+                   llama_server=str(dm.llama_server_path()))
+    return out
 
 
 class JoyCaptionProcess(QObject):
@@ -64,8 +86,10 @@ class JoyCaptionProcess(QObject):
 
         script = str(Path(__file__).resolve().parents[1] / "scripts" / "joycaption_run.py")
 
-        args = build_args(script, image_folder, ext, overwrite, prompt, model_id, cache_dir, name,
-                          subject)
+        extra = resolve_run_inputs(prompt, model_id)
+        args = build_args(script, image_folder, ext, overwrite, extra["prompt"], model_id,
+                          cache_dir, name, subject, extra["gguf_model"], extra["gguf_mmproj"],
+                          extra["llama_server"])
 
         self._process = QProcess(self)
         apply_no_window(self._process)  # no console window pop-up on Windows

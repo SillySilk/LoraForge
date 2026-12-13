@@ -25,9 +25,73 @@ DESCRIBE_MODELS = [
      "Qwen/Qwen3.5-4B", 6, True),
     ("Qwen3.5 2B — smallest, quickest (4GB+ VRAM)",
      "Qwen/Qwen3.5-2B", 4, True),
+    ("Local GGUF file via llama.cpp — e.g. Qwen3.5 9B, fast (8GB+ VRAM)",
+     "gguf:local", 8, False),
 ]
 
 DEFAULT_MODEL_ID = DESCRIBE_MODELS[0][1]
+
+# The describe choice that runs a local .gguf file through llama.cpp instead of
+# Hugging Face transformers. Its files come from Setup, not from a download.
+GGUF_REPO_ID = "gguf:local"
+
+# (key, label, instruction). The instruction is what the describe model is asked;
+# FORMAT_RULE is added to every one, and a character's name is added after that
+# (core.characters.describe_prompt_for_image).
+DESCRIBE_STYLES = [
+    ("formal", "Detailed prose — the classic JoyCaption caption",
+     "Write a descriptive caption for this image in a formal tone."),
+    ("moss", "Long natural language — MOSS-Image and other LLM-encoder models",
+     "Write a long, detailed descriptive caption for this image as one paragraph of "
+     "plain prose. Describe the subject first (appearance, hair, clothing, pose and "
+     "expression), then the setting, background, lighting, colours, camera angle and "
+     "art style. Describe only what is visible."),
+    ("short", "Short natural language — one or two sentences (SDXL, Flux)",
+     "Write a short descriptive caption for this image in one or two plain sentences: "
+     "the subject, what they are doing, and the setting."),
+]
+DEFAULT_STYLE = DESCRIBE_STYLES[0][0]
+
+# General chat models wrap a caption in headings and notes; ask them not to.
+# core.caption_clean strips whatever gets through anyway.
+FORMAT_RULE = ("Reply with the caption only: no title, heading, label, markdown, "
+               "preface or closing note.")
+
+
+def describe_instruction(style: str) -> str:
+    """The full describe instruction for a style key; an unknown key gets the default."""
+    by_key = {k: p for k, _label, p in DESCRIBE_STYLES}
+    return f"{by_key.get(style, by_key[DEFAULT_STYLE])} {FORMAT_RULE}"
+
+
+def gguf_problem(model_path: str, mmproj_path: str) -> str:
+    """"" when both GGUF files are set and exist, else a plain message naming the gap."""
+    for label, path in (("GGUF model file", model_path), ("vision (mmproj) file", mmproj_path)):
+        p = (path or "").strip()
+        if not p:
+            return f"The {label} is not set. Pick it on the Setup tab."
+        if not Path(p).is_file():
+            return f"The {label} is missing: {p}"
+        if Path(p).suffix.lower() != ".gguf":
+            return f"The {label} is not a .gguf file: {p}"
+    return ""
+
+
+def find_mmproj(model_path: str) -> str:
+    """The vision file sitting next to a GGUF model (mmproj*.gguf), or "".
+    Vision files are published beside the model, so this fills the second picker."""
+    try:
+        folder = Path(model_path).parent
+        hits = sorted(folder.glob("mmproj*.gguf"))
+    except OSError:
+        return ""
+    return str(hits[0]) if hits else ""
+
+
+def llama_server_path() -> Path:
+    """Where install.bat puts the llama.cpp server."""
+    from core.paths import app_root
+    return app_root() / "llama_cpp" / "llama-server.exe"
 
 
 def valid_repo_id(repo_id: str) -> bool:
@@ -140,6 +204,10 @@ def hf_default_cache_dir() -> Path:
 
 def model_is_present(repo_id: str, explicit: str = "") -> bool:
     """True when this model is already downloaded wherever it would be loaded from."""
+    if repo_id == GGUF_REPO_ID:
+        from core.settings import AppSettings
+        s = AppSettings()
+        return not gguf_problem(s.get("describe_gguf_model"), s.get("describe_gguf_mmproj"))
     explicit = (explicit or "").strip()
     if explicit:
         return has_model_snapshot(Path(explicit), repo_id)
@@ -157,4 +225,7 @@ def read_describe_defaults(settings=None):
         s.get("describe_cache_dir"), legacy_cache_dir(), repo_id)
     entry = entry_for_repo(repo_id)
     label = entry[0] if entry else repo_id
+    if repo_id == GGUF_REPO_ID:
+        model = (s.get("describe_gguf_model") or "").strip()
+        label = f"{Path(model).stem} (GGUF) — llama.cpp" if model else label
     return repo_id, cache_dir, label

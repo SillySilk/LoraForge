@@ -113,6 +113,12 @@ DEFAULTS = {
     "describe_model_index": 0,
     "describe_model_custom_id": "",
     "describe_cache_dir": "",
+    # The local-GGUF describe choice (llama.cpp): the model file and its vision
+    # (mmproj) file. Both are required; there is no download for this choice.
+    "describe_gguf_model": "",
+    "describe_gguf_mmproj": "",
+    # Which describe instruction to send (core.describe_models.DESCRIBE_STYLES).
+    "describe_style": "formal",
     "default_train_text_encoder": False,
     # Advanced training (Anima-honored only)
     "weighting_scheme": "sigmoid",

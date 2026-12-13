@@ -234,3 +234,22 @@ def test_ensure_sd_scripts_behind_updates(monkeypatch):
     ensure_sd_scripts()
     assert [c[3] for c in calls] == ["fetch", "checkout"]
     assert calls[1][-1] == PIN
+
+
+def test_llama_cpp_urls_pick_cuda_12_normally_and_13_for_rtx50():
+    from scripts import bootstrap as b
+    normal = b.llama_cpp_urls("b1", rtx50=False)
+    assert normal == [f"{b.LLAMA_CPP_RELEASES}/b1/llama-b1-bin-win-cuda-12.4-x64.zip",
+                      f"{b.LLAMA_CPP_RELEASES}/b1/cudart-llama-bin-win-cuda-12.4-x64.zip"]
+    assert all("cuda-13.5" in u for u in b.llama_cpp_urls("b1", rtx50=True))
+
+
+def test_llama_cpp_current_needs_server_and_matching_build(tmp_path):
+    from scripts import bootstrap as b
+    assert not b.llama_cpp_current(str(tmp_path), "b1")
+    (tmp_path / "llama-server.exe").write_bytes(b"x")
+    assert not b.llama_cpp_current(str(tmp_path), "b1")
+    (tmp_path / "BUILD.txt").write_text("b0", encoding="utf-8")
+    assert not b.llama_cpp_current(str(tmp_path), "b1")
+    (tmp_path / "BUILD.txt").write_text("b1", encoding="utf-8")
+    assert b.llama_cpp_current(str(tmp_path), "b1")

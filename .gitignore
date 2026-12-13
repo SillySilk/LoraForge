@@ -15,6 +15,9 @@ python-runtime/
 #    Not tracked here; the installer clones kohya-ss/sd-scripts at the pinned commit.
 sd-scripts/
 
+# ── llama.cpp engine (local GGUF captioning) is fetched by install.bat ──
+llama_cpp/
+
 # ── Training outputs / runtime state ───────────────────────────────
 output/
 batch_queue.json

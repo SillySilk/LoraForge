@@ -64,6 +64,182 @@ def _free_vram_mb():
     return None
 
 
+def _kill_with_parent(proc):
+    """Tie a child process to this one, so stopping a caption run (which kills this
+    script) also ends the llama.cpp server instead of leaving it holding the GPU.
+    Windows job object with KILL_ON_JOB_CLOSE; elsewhere the atexit hook covers it."""
+    import atexit
+    atexit.register(lambda: proc.poll() is None and proc.kill())
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.windll.kernel32
+
+        class _Basic(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64),
+                        ("PerJobUserTimeLimit", ctypes.c_int64),
+                        ("LimitFlags", wintypes.DWORD),
+                        ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t),
+                        ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t),
+                        ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+
+        class _IoCounters(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_uint64) for n in (
+                "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+                "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+        class _Extended(ctypes.Structure):
+            _fields_ = [("BasicLimitInformation", _Basic), ("IoInfo", _IoCounters),
+                        ("ProcessMemoryLimit", ctypes.c_size_t),
+                        ("JobMemoryLimit", ctypes.c_size_t),
+                        ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                        ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        k32.CreateJobObjectW.restype = wintypes.HANDLE
+        k32.OpenProcess.restype = wintypes.HANDLE
+        job = k32.CreateJobObjectW(None, None)
+        info = _Extended()
+        info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info))
+        handle = k32.OpenProcess(0x0001 | 0x0100, False, proc.pid)  # TERMINATE | SET_QUOTA
+        k32.AssignProcessToJobObject(job, handle)
+        _kill_with_parent.job = job  # the handle must live as long as this process
+    except Exception as e:
+        log(f"[JoyCaption] (could not tie llama.cpp to this run: {e})")
+
+
+def _free_port() -> int:
+    import socket
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def image_data_url(path, longest: int = 1536) -> str:
+    """The image as a JPEG data URL, shrunk so its longest side is at most `longest`.
+    llama.cpp can't read every format the app accepts (webp), and it caps image
+    tokens anyway, so a smaller upload loses nothing."""
+    import base64
+    import io
+    from PIL import Image
+    image = Image.open(path).convert("RGB")
+    image.thumbnail((longest, longest))
+    buf = io.BytesIO()
+    image.save(buf, format="JPEG", quality=95)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def run_gguf(args, todo, cast, characters) -> int:
+    """Caption `todo` with a local GGUF through a private llama.cpp server: load the
+    model once, then send each image. Writes the same sidecars and log lines as the
+    transformers path, so progress and the rest of the chain don't know the difference."""
+    import json
+    import time
+    import urllib.error
+    import urllib.request
+
+    root = str(Path(__file__).resolve().parents[1])
+    if root not in sys.path:
+        sys.path.append(root)
+    from core.caption_clean import clean_caption
+    from core.describe_models import gguf_problem
+
+    problem = gguf_problem(args.gguf_model, args.gguf_mmproj)
+    if problem:
+        log(f"[JoyCaption] ERROR: {problem}")
+        return 1
+    server = Path(args.llama_server)
+    if not server.is_file():
+        log(f"[JoyCaption] ERROR: the llama.cpp engine is missing: {server}. "
+            f"Re-run install.bat to fetch it.")
+        return 1
+
+    port = _free_port()
+    cmd = [str(server), "-m", args.gguf_model, "--mmproj", args.gguf_mmproj,
+           "-ngl", "99", "-c", "8192", "-np", "1", "--host", "127.0.0.1",
+           "--port", str(port), "--no-webui"]
+    log(f"[JoyCaption] Loading {Path(args.gguf_model).name} with llama.cpp…")
+    flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+    server_log = Path(root) / "logs" / "llama_server.log"
+    server_log.parent.mkdir(exist_ok=True)
+    with open(server_log, "w", encoding="utf-8", errors="replace") as out:
+        proc = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT,
+                                creationflags=flags)
+    _kill_with_parent(proc)
+    base = f"http://127.0.0.1:{port}"
+
+    deadline = time.time() + 300
+    while True:
+        if proc.poll() is not None:
+            log(f"[JoyCaption] ERROR: llama.cpp stopped while loading (exit {proc.returncode}). "
+                f"Detail: {server_log}")
+            return 1
+        try:
+            with urllib.request.urlopen(base + "/health", timeout=5) as r:
+                if r.status == 200:
+                    break
+        except (urllib.error.URLError, OSError):
+            pass
+        if time.time() > deadline:
+            proc.kill()
+            log(f"[JoyCaption] ERROR: llama.cpp did not finish loading in 5 minutes. "
+                f"Detail: {server_log}")
+            return 1
+        time.sleep(1)
+    log(f"[JoyCaption] Model ready on llama.cpp. Captioning {len(todo)} image(s)…")
+
+    done = 0
+    try:
+        for img in todo:
+            try:
+                prompt = characters.describe_prompt_for_image(
+                    args.prompt, cast, img.name, trigger=args.name, subject=args.subject)
+                body = {
+                    "messages": [
+                        {"role": "system", "content": "You are a helpful image captioner."},
+                        {"role": "user", "content": [
+                            {"type": "image_url", "image_url": {"url": image_data_url(img)}},
+                            {"type": "text", "text": prompt}]},
+                    ],
+                    # Fast enough that a long caption is affordable; 256 cut long
+                    # prose off mid-sentence.
+                    "max_tokens": max(args.max_new_tokens, 512),
+                    "temperature": 0.6,
+                    "top_p": 0.9,
+                    # Qwen3.5 is a thinking model; a hidden reasoning block would eat
+                    # the token budget before the caption starts.
+                    "chat_template_kwargs": {"enable_thinking": False},
+                }
+                req = urllib.request.Request(
+                    base + "/v1/chat/completions", data=json.dumps(body).encode("utf-8"),
+                    headers={"Content-Type": "application/json"})
+                with urllib.request.urlopen(req, timeout=args.max_time + 60) as r:
+                    reply = json.loads(r.read().decode("utf-8"))
+                raw = reply["choices"][0]["message"].get("content") or ""
+                caption = clean_caption(raw)
+                if not caption:
+                    log(f"[JoyCaption] SKIP {img.name}: no caption produced.")
+                    continue
+                img.with_suffix(args.ext).write_text(caption, encoding="utf-8")
+                done += 1
+                log(f"[JoyCaption] ({done}/{len(todo)}) {img.name}: {caption[:60]}…")
+            except Exception as e:
+                log(f"[JoyCaption] ERROR on {img.name}: {e}")
+                if proc.poll() is not None:
+                    log(f"[JoyCaption] ERROR: llama.cpp stopped. Detail: {server_log}")
+                    return 1
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    log(f"[JoyCaption] Done. Wrote {done} caption(s).")
+    return 0
+
+
 def load_cast(folder):
     """The folder's character cast, read before the heavy model loads so a damaged
     cast file fails in seconds with its name, not after a ~17 GB load.
@@ -104,6 +280,10 @@ def main():
                         help="max seconds to spend generating one caption before moving on")
     parser.add_argument("--no_4bit", action="store_true",
                         help="disable 4-bit quantized loading (use full bf16)")
+    parser.add_argument("--gguf_model", default="",
+                        help="a local .gguf model; runs through llama.cpp instead of transformers")
+    parser.add_argument("--gguf_mmproj", default="", help="the GGUF model's vision (mmproj) file")
+    parser.add_argument("--llama_server", default="", help="path to llama-server.exe")
     args = parser.parse_args()
 
     folder = Path(args.image_folder)
@@ -137,6 +317,9 @@ def main():
         log(f"[JoyCaption] ERROR: {problem}")
         return 1
     from core import characters
+
+    if args.gguf_model:
+        return run_gguf(args, todo, cast, characters)
 
     model_id = args.model_id
     log(f"[JoyCaption] Loading model {model_id}…")
@@ -216,6 +399,7 @@ def main():
         log("[JoyCaption] Full detail is in logs/caption.log.")
         return 1
 
+    from core.caption_clean import clean_caption
     log(f"[JoyCaption] Model ready on {device} ({'4-bit' if loaded_4bit else 'bf16'}). "
         f"Captioning {len(todo)} image(s)…")
 
@@ -259,7 +443,7 @@ def main():
             caption = processor.tokenizer.decode(
                 generate_ids, skip_special_tokens=True, clean_up_tokenization_spaces=False
             ).strip()
-            caption = strip_think(caption)
+            caption = clean_caption(caption)
             if not caption:
                 log(f"[JoyCaption] SKIP {img.name}: no caption produced (hit {args.max_time:.0f}s cap?).")
                 continue

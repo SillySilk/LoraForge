@@ -128,3 +128,43 @@ def test_resolve_cache_dir_returns_none_when_legacy_holds_other_model(tmp_path):
 def test_entry_for_repo_finds_curated_and_misses_custom():
     assert entry_for_repo(JOY)[1] == JOY
     assert entry_for_repo("nobody/unknown") is None
+
+
+def test_every_style_asks_for_the_caption_only():
+    from core.describe_models import DESCRIBE_STYLES, FORMAT_RULE, describe_instruction
+    for key, _label, prompt in DESCRIBE_STYLES:
+        assert describe_instruction(key) == f"{prompt} {FORMAT_RULE}"
+
+
+def test_unknown_style_falls_back_to_the_default():
+    from core.describe_models import DEFAULT_STYLE, describe_instruction
+    assert describe_instruction("nope") == describe_instruction(DEFAULT_STYLE)
+
+
+def test_gguf_problem_names_each_gap(tmp_path):
+    from core.describe_models import gguf_problem
+    model = tmp_path / "m.gguf"
+    vision = tmp_path / "mmproj-m.gguf"
+    assert "model file is not set" in gguf_problem("", "")
+    assert "missing" in gguf_problem(str(model), str(vision))
+    model.write_bytes(b"x")
+    assert "vision (mmproj) file is missing" in gguf_problem(str(model), str(vision))
+    vision.write_bytes(b"x")
+    assert gguf_problem(str(model), str(vision)) == ""
+    other = tmp_path / "v.bin"
+    other.write_bytes(b"x")
+    assert "not a .gguf" in gguf_problem(str(model), str(other))
+
+
+def test_find_mmproj_finds_the_vision_file_beside_the_model(tmp_path):
+    from core.describe_models import find_mmproj
+    model = tmp_path / "m.gguf"
+    model.write_bytes(b"x")
+    assert find_mmproj(str(model)) == ""
+    (tmp_path / "mmproj-m-BF16.gguf").write_bytes(b"x")
+    assert find_mmproj(str(model)) == str(tmp_path / "mmproj-m-BF16.gguf")
+
+
+def test_gguf_entry_is_a_curated_choice():
+    from core.describe_models import GGUF_REPO_ID
+    assert entry_for_repo(GGUF_REPO_ID) is not None

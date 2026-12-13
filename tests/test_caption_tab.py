@@ -202,3 +202,34 @@ def test_layout_refuses_joycaption(tmp_path, monkeypatch):
         assert "JoyCaption" in tab._status.text()
     finally:
         _reset_style(tab)
+
+
+def test_send_button_only_for_layout_style(tmp_path):
+    tab = ct.CaptionTab()
+    tab.load_image(str(_png(tmp_path / "k.png")))
+    assert tab._send_btn.isHidden()
+    tab._style.setCurrentIndex(tab._style.findData("moss-layout"))
+    try:
+        assert not tab._send_btn.isHidden()
+        assert not tab._send_btn.isEnabled()          # nothing to send yet
+        tab._result.setPlainText(_json.dumps(_DRAFT))
+        assert tab._send_btn.isEnabled()
+    finally:
+        _reset_style(tab)
+
+
+def test_send_uses_forge_api(tmp_path, monkeypatch):
+    sent = {}
+    monkeypatch.setattr(ct.forge_api, "send_layout",
+                        lambda url, draft, name, image="": sent.update(
+                            url=url, draft=draft, name=name, image=image) or "")
+    tab = _layout_tab()
+    try:
+        tab.load_image(str(_png(tmp_path / "m.png")))
+        tab._result.setPlainText(_json.dumps(_DRAFT))
+        tab._send()
+        assert sent["name"] == "m" and sent["draft"] == _DRAFT
+        assert sent["image"].startswith("data:image/jpeg;base64,")
+        assert tab._status.text() == "Sent to MOSS Layout in Forge."
+    finally:
+        _reset_style(tab)

@@ -86,3 +86,33 @@ def txt2img(api_url: str, payload: dict, timeout: float = 300.0):
     """Run a txt2img call; return a list of decoded PNG bytes."""
     data = _post(api_url, "/sdapi/v1/txt2img", payload, timeout=timeout)
     return [base64.b64decode(b.split(",", 1)[-1]) for b in data.get("images", [])]
+
+
+def _http_detail(e) -> str:
+    try:
+        return json.loads(e.read().decode("utf-8")).get("detail") or str(e)
+    except Exception:
+        return str(e)
+
+
+def send_layout(api_url: str, draft: dict, scene_name: str, image_data_url: str = "") -> str:
+    """Put a MOSS Layout draft into the MOSS Layout tab of a running Forge.
+
+    Saves it under JSONscenes/LoRA Forge/ through the extension's scene route, then
+    asks the open tab to load it (the extension's inbox). "" on success, else a
+    message for the user. Never starts Forge."""
+    try:
+        saved = _post(api_url, "/moss_layout/scenes/save",
+                      {"path": f"LoRA Forge/{scene_name}",
+                       "content": json.dumps(draft, indent=2, ensure_ascii=False),
+                       "overwrite": True}, timeout=30.0)
+        _post(api_url, "/moss_layout/inbox",
+              {"scene": saved["path"], "image": image_data_url}, timeout=30.0)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return ("Forge's MOSS Layout extension is missing or out of date. "
+                    "Update it, then restart Forge.")
+        return f"Forge refused the layout: {_http_detail(e)}"
+    except (urllib.error.URLError, OSError, ValueError, KeyError):
+        return f"Forge isn't reachable at {api_url}. Start Forge, then Send again."
+    return ""

@@ -274,3 +274,15 @@ def make_layout(image, ask, name: str = "", log=print):
         log(f"[Layout] the layout failed its check: {problem}")
         return None
     return draft
+
+
+def reference_data_url(image_path: str, width: int, height: int) -> str:
+    """The picture at exactly the layout's canvas size, as a JPEG data URL, so the
+    extension can put it under the boxes without resizing its canvas."""
+    import base64
+    import io
+    from PIL import Image
+    img = Image.open(image_path).convert("RGB").resize((width, height), Image.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=92)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")

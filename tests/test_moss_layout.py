@@ -147,3 +147,15 @@ def test_make_layout_none_when_no_boxes():
     lines = []
     assert ml.make_layout(_image(), _FakeAsk("[]"), log=lines.append) is None
     assert any("no usable boxes" in line for line in lines)
+
+
+def test_reference_data_url_size(tmp_path):
+    import base64
+    import io
+    from PIL import Image
+    src = tmp_path / "r.png"
+    _image(1500, 900).save(src)
+    url = ml.reference_data_url(str(src), 1024, 624)
+    assert url.startswith("data:image/jpeg;base64,")
+    img = Image.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1])))
+    assert img.size == (1024, 624)

@@ -1,3 +1,4 @@
+import json
 import sys
 from pathlib import Path
 
@@ -44,3 +45,58 @@ def test_deliver_lora_renames_with_dest_name(tmp_path):
 def test_ping_false_on_bad_url():
     # Nothing listening on this port → graceful False, not an exception.
     assert forge_api.ping("http://127.0.0.1:9", timeout=1.0) is False
+
+
+# ---- send a MOSS layout to the extension ---------------------------------------
+
+import io as _io
+import urllib.error as _ue
+
+_LAYOUT = {"width": 1024, "height": 1024, "bbox_coord_space": "abs", "bbox_format": "xyxy",
+           "summary": {"caption": "A red ball."},
+           "items": [{"label": "object", "caption": "A ball.", "bbox": [1, 2, 300, 400]}]}
+
+
+def _http_error(code):
+    return _ue.HTTPError("http://x", code, "err", {}, _io.BytesIO(b'{"detail": "bad scene"}'))
+
+
+def test_send_layout_posts_save_then_inbox(monkeypatch):
+    calls = []
+
+    def fake_post(api_url, path, body, timeout=300.0):
+        calls.append((path, body))
+        return {"path": "LoRA Forge/ball.json"} if path.endswith("/save") else {"ok": True}
+
+    monkeypatch.setattr(forge_api, "_post", fake_post)
+    assert forge_api.send_layout("http://f", _LAYOUT, "ball", "data:image/jpeg;base64,AA") == ""
+    assert [c[0] for c in calls] == ["/moss_layout/scenes/save", "/moss_layout/inbox"]
+    save = calls[0][1]
+    assert save["path"] == "LoRA Forge/ball" and save["overwrite"] is True
+    assert json.loads(save["content"]) == _LAYOUT
+    assert calls[1][1] == {"scene": "LoRA Forge/ball.json", "image": "data:image/jpeg;base64,AA"}
+
+
+def test_send_layout_forge_down(monkeypatch):
+    def down(*a, **k):
+        raise _ue.URLError("refused")
+    monkeypatch.setattr(forge_api, "_post", down)
+    assert forge_api.send_layout("http://127.0.0.1:7860", _LAYOUT, "ball") == (
+        "Forge isn't reachable at http://127.0.0.1:7860. Start Forge, then Send again.")
+
+
+def test_send_layout_old_extension(monkeypatch):
+    def fake_post(api_url, path, body, timeout=300.0):
+        if path == "/moss_layout/inbox":
+            raise _http_error(404)
+        return {"path": "LoRA Forge/ball.json"}
+    monkeypatch.setattr(forge_api, "_post", fake_post)
+    assert forge_api.send_layout("http://f", _LAYOUT, "ball") == (
+        "Forge's MOSS Layout extension is missing or out of date. Update it, then restart Forge.")
+
+
+def test_send_layout_other_http_error(monkeypatch):
+    def fake_post(api_url, path, body, timeout=300.0):
+        raise _http_error(400)
+    monkeypatch.setattr(forge_api, "_post", fake_post)
+    assert forge_api.send_layout("http://f", _LAYOUT, "ball") == "Forge refused the layout: bad scene"

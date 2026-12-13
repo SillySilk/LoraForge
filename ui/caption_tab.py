@@ -27,10 +27,11 @@ from PySide6.QtWidgets import (
 )
 
 from core import caption_policy as cp
+from core import forge_api
 from core.caption_rules import parse_rules
 from core.caption_runner import CaptionJob, CaptionRunner, chain_for_style
 from core.describe_models import read_describe_defaults
-from core.moss_layout import validate_draft
+from core.moss_layout import reference_data_url, validate_draft
 from core.moss_layout_process import (MossLayoutProcess, layout_model_problem,
                                       layout_model_warning)
 from core.settings import SETTINGS_APP, SETTINGS_ORG, AppSettings
@@ -296,6 +297,12 @@ class CaptionTab(QWidget):
         self._save_btn.clicked.connect(self._save)
         out_row.addWidget(self._copy_btn)
         out_row.addWidget(self._save_btn)
+        self._send_btn = QPushButton("Send to MOSS Layout")
+        self._send_btn.setObjectName("af_btn_ghost")
+        self._send_btn.setToolTip("Open this layout, with the picture under it, in the "
+                                  "MOSS Layout tab of the running Forge")
+        self._send_btn.clicked.connect(self._send)
+        out_row.addWidget(self._send_btn)
         out_row.addStretch()
         right.addLayout(out_row)
 
@@ -324,6 +331,8 @@ class CaptionTab(QWidget):
         self._stop_btn.setEnabled(busy)
         self._copy_btn.setEnabled(has_text)
         self._save_btn.setEnabled(has_text and bool(self._image) and not busy)
+        self._send_btn.setVisible(self._is_layout())
+        self._send_btn.setEnabled(has_text and bool(self._image) and not busy)
 
     # ---- actions ------------------------------------------------------------
 
@@ -443,6 +452,21 @@ class CaptionTab(QWidget):
             self._status.setText(f"Save failed: {e}")
             return
         self._status.setText(f"Saved {txt.name}.")
+
+    def _send(self):
+        draft, problem = check_layout_text(self._result.toPlainText().strip())
+        if draft is None:
+            self._status.setText(f"Can't send: {problem}")
+            return
+        try:
+            image = reference_data_url(self._image, draft["width"], draft["height"])
+        except OSError as e:
+            self._status.setText(f"Can't send: the picture could not be read ({e})")
+            return
+        url = AppSettings().get("forge_api_url")
+        self._status.setText("Sending to Forge…")
+        error = forge_api.send_layout(url, draft, Path(self._image).stem, image)
+        self._status.setText(error or "Sent to MOSS Layout in Forge.")
 
     def _keep_pasted_image(self) -> bool:
         """Ask where the pasted image goes and copy it there; False when cancelled."""

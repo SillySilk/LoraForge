@@ -153,14 +153,20 @@ _TWO_CHARS_AND_TEXT = ('[{"label":"character","name":"right","bbox_2d":[600,0,10
                        '{"label":"text","name":"sign","bbox_2d":[420,0,580,200],"text":"OPEN"}]')
 
 
-def test_omit_characters_numbers_left_to_right():
+def test_omit_characters_keeps_clothing_drops_physical_features():
     ask = _FakeAsk(_TWO_CHARS_AND_TEXT)
     d = ml.make_layout(_image(), ask, omit={"characters"})
     chars = [i for i in d["items"] if i["label"] == "character"]
-    assert [i["caption"] for i in chars] == ["Character 1", "Character 2"]
+    assert [i["caption"].split(":")[0] for i in chars] == ["Character 1", "Character 2"]
     assert chars[0]["bbox"][0] < chars[1]["bbox"][0]
-    assert not any("character" in p.split(".")[0] for p in _box_prompts(ask))
+    assert all(i["caption"].endswith("A close look at this part of the picture.") for i in chars)
+    char_prompts = [p for p in _box_prompts(ask) if p.startswith("This is a close crop of one character")]
+    assert len(char_prompts) == 2
+    for p in char_prompts:
+        assert "clothing" in p and "hair" in p.split("Do not", 1)[1] and "eye" in p
     assert "Character 1, Character 2" in _summary_prompt(ask)
+    assert "expressions" in _summary_prompt(ask)
+    assert all("expression" in p for p in char_prompts)
 
 
 def test_omit_text_drops_text_boxes():

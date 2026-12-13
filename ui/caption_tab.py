@@ -46,7 +46,7 @@ _STYLE_LABELS = [("Prose + tags", "prose+tags"), ("Prose only", "prose"), ("Tags
 # Not saved: they start unchecked every time (maintainer decision 2026-12-13).
 _OMIT_LABELS = [("style", "Style"), ("color", "Color"), ("lighting", "Lighting"),
                 ("background", "Background"), ("text", "Text"),
-                ("characters", "Character descriptions")]
+                ("characters", "Physical features")]
 _KEY_DIR = "caption_tab/last_dir"
 _KEY_STYLE = "caption_tab/style"
 
@@ -283,8 +283,9 @@ class CaptionTab(QWidget):
         for key, label in _OMIT_LABELS:
             box = QCheckBox(label)
             box.setToolTip(f"Make the layout without any {label.lower()}" if key != "characters"
-                           else "Character boxes become Character 1, Character 2… (left to right), "
-                                "ready for a preset's initials")
+                           else "Characters keep their pose, actions and clothing but lose hair, "
+                                "skin, eyes, face, build and age; boxes read Character 1, "
+                                "Character 2… (left to right) for a preset's initials")
             self._omit_boxes[key] = box
             omit_layout.addWidget(box)
         omit_layout.addStretch()

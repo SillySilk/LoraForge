@@ -27,7 +27,8 @@ FIND_PROMPT = (
     'Copy visible text exactly, keeping its case. Skip the background itself.')
 # What the Caption tab's "Leave out" boxes can drop (maintainer decision 2026-12-13):
 # a restyle keeps every element but none of the style, colour, lighting or setting
-# words; a character preset fills in "Character N" itself.
+# words. "characters" keeps what a character does and wears but not how they look
+# physically, so a preset's own description (its initials) fills that in unopposed.
 OMIT_KEYS = ("style", "color", "lighting", "background", "text", "characters")
 _RULES = {
     "style": "Do not mention the medium or art style (for example photo, watercolor, anime or 3D render).",
@@ -35,8 +36,10 @@ _RULES = {
     "lighting": "Do not mention lighting, shadows or time of day.",
     "background": "Do not describe the setting or background.",
     "text": "Do not mention or quote any visible writing.",
-    "characters": ("Do not describe any character's appearance, clothing or identity; refer to "
-                   "them only as Character 1, Character 2 and so on, numbered from left to right."),
+    "characters": ("Do not describe any character's physical features (hair, skin, eyes, face, "
+                   "build or age); refer to them only as Character 1, Character 2 and so on, "
+                   "numbered from left to right. Their clothing, pose, expressions and actions may be "
+                   "described."),
 }
 _BOX_RULES = ("style", "color", "lighting", "text")
 
@@ -45,7 +48,16 @@ def _rules(omit, keys=OMIT_KEYS) -> str:
     return "".join(" " + _RULES[k] for k in keys if k in omit)
 
 
+_CHARACTER_NO_FEATURES = (
+    "This is a close crop of one character from a larger picture. Describe in one to three "
+    "sentences where they are, what they are doing, their pose, expression and clothing. "
+    'Call them "they". Do not describe their physical features: no hair colour, length or '
+    "style, skin tone, eye colour, face shape, build or age.")
+
+
 def box_prompt(label: str, name: str, omit=frozenset()) -> str:
+    if label == "character" and "characters" in omit:
+        return _CHARACTER_NO_FEATURES + _rules(omit, _BOX_RULES)
     looks = "its appearance and pose" if "color" in omit else "its appearance, colours and pose"
     return (f"This is a close crop of one {label} ({name}) from a larger picture. Describe it "
             f"in one to three sentences: what it is, {looks} or position. Plain prose, no "
@@ -339,10 +351,6 @@ def make_layout(image, ask, omit=frozenset(), log=print):
     items = []
     for eb in boxed:
         entry, box = eb
-        if id(eb) in numbers:
-            items.append({"label": "character", "caption": f"Character {numbers[id(eb)]}",
-                          "bbox": box})
-            continue
         x1, y1, x2, y2 = crop_rect(box, width, height)
         crop = image.crop((int(x1 * sx), int(y1 * sy),
                            max(int(x1 * sx) + 1, int(round(x2 * sx))),
@@ -355,6 +363,8 @@ def make_layout(image, ask, omit=frozenset(), log=print):
         if not caption:
             log(f"[Layout] no caption for {entry['name']}; box left out.")
             continue
+        if id(eb) in numbers:
+            caption = f"Character {numbers[id(eb)]}: {caption}"
         item = {"label": entry["label"], "caption": caption, "bbox": box}
         if "text" in entry:
             item["text"] = entry["text"]

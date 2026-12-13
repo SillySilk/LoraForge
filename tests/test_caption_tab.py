@@ -278,6 +278,7 @@ def test_style_locked_while_busy(tmp_path, monkeypatch):
 def test_leave_out_boxes_replace_name_in_layout_mode(tmp_path, monkeypatch):
     tab = ct.CaptionTab()
     assert set(tab._omit_boxes) == {"style", "color", "lighting", "background", "text", "characters"}
+    assert tab._omit_boxes["characters"].text() == "Physical features"
     assert all(not b.isChecked() for b in tab._omit_boxes.values())
     assert tab._omit_row.isHidden() and not tab._name.isHidden()
     tab._style.setCurrentIndex(tab._style.findData("moss-layout"))

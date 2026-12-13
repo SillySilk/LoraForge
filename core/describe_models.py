@@ -35,6 +35,20 @@ DEFAULT_MODEL_ID = DESCRIBE_MODELS[0][1]
 # Hugging Face transformers. Its files come from Setup, not from a download.
 GGUF_REPO_ID = "gguf:local"
 
+# How MOSS learns lettering (2026-12-10 visible-text test, 21 names): describe the
+# letters themselves, not just that something "is written" (that phrasing produced
+# no text at all), quote the words exactly, and keep their case (capitals fixed the
+# hard names). Captions taught this way are what make text promptable later.
+# No double quotes inside: the instruction travels as a command-line argument.
+TEXT_RULE = (
+    "If there is any visible text (a title, sign, label, caption, logo, speech bubble "
+    "or writing on clothing), quote every word exactly in double quotation marks with "
+    "its original capitalisation, and describe the lettering itself: its size, weight "
+    "(bold, regular, thin), typeface style (serif, sans-serif, script, handwritten, "
+    "pixel), colour, any outline, stroke, shadow or glow, what it is printed on, and "
+    "exactly where it sits in the image, such as centred across the top or in the lower "
+    "left corner. Text on several lines is quoted line by line.")
+
 # (key, label, instruction). The instruction is what the describe model is asked;
 # FORMAT_RULE is added to every one, and a character's name is added after that
 # (core.characters.describe_prompt_for_image).
@@ -43,12 +57,13 @@ DESCRIBE_STYLES = [
      "Write a long, detailed descriptive caption for this image as one paragraph of "
      "plain prose. Describe the subject first (appearance, hair, clothing, pose and "
      "expression), then the setting, background, lighting, colours, camera angle and "
-     "art style. Describe only what is visible."),
+     "art style. " + TEXT_RULE + " Describe only what is visible."),
     ("formal", "Detailed prose — the classic JoyCaption caption",
      "Write a descriptive caption for this image in a formal tone."),
     ("short", "Short natural language — one or two sentences (SDXL, Flux)",
      "Write a short descriptive caption for this image in one or two plain sentences: "
-     "the subject, what they are doing, and the setting."),
+     "the subject, what they are doing, and the setting. Quote any visible text exactly "
+     "in double quotation marks and say where it is."),
 ]
 # MOSS-Image is what gets trained most; its Qwen text encoder wants long prose.
 DEFAULT_STYLE = "moss"

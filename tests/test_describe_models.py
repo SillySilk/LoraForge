@@ -174,3 +174,16 @@ def test_moss_is_the_default_style_and_listed_first():
     from core.describe_models import DEFAULT_STYLE, DESCRIBE_STYLES
     from core.settings import DEFAULTS
     assert DEFAULT_STYLE == "moss" == DESCRIBE_STYLES[0][0] == DEFAULTS["describe_style"]
+
+
+def test_moss_style_asks_for_quoted_described_text():
+    from core.describe_models import describe_instruction
+    moss = describe_instruction("moss")
+    assert "double quotation marks" in moss and "typeface" in moss and "outline" in moss
+
+
+def test_instructions_carry_no_double_quotes():
+    """They travel as a command-line argument."""
+    from core.describe_models import DESCRIBE_STYLES, describe_instruction
+    for key, _label, _p in DESCRIBE_STYLES:
+        assert '"' not in describe_instruction(key)

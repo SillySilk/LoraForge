@@ -64,6 +64,9 @@ def clean_caption(text: str) -> str:
     out = _LABEL_PREFIX_RE.sub("", out, count=1)
     out = _EMPHASIS_RE.sub(r"\2", out)
     out = re.sub(r"\s+", " ", out).strip()
-    if len(out) >= 2 and out[0] in "\"“'" and out[-1] in "\"”'":
+    # A caption wrapped whole in quotes loses them; one that merely starts and ends
+    # with quoted text ("OPEN" is painted ... reads "CLOSED") keeps every quote.
+    if (len(out) >= 2 and out[0] in "\"“" and out[-1] in "\"”"
+            and not any(q in out[1:-1] for q in "\"“”")):
         out = out[1:-1].strip()
     return out

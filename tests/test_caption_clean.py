@@ -67,3 +67,13 @@ def test_a_sentence_ending_in_colon_inside_prose_is_kept():
 def test_empty_stays_empty():
     assert clean_caption("") == ""
     assert clean_caption("<think>hmm</think>") == ""
+
+
+def test_quoted_text_at_both_ends_is_kept():
+    text = '"OPEN" is painted in red on the door, and the window sign reads "CLOSED"'
+    assert clean_caption(text) == text
+
+
+def test_quoted_text_inside_prose_is_kept():
+    text = 'A poster with "NIGHT SHIFT" printed in bold white serif capitals across the top.'
+    assert clean_caption(text) == text

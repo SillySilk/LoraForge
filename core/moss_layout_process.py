@@ -1,0 +1,109 @@
+"""Run scripts/moss_layout_run.py for one image, and decide which models may.
+
+Mirrors core.joycaption.JoyCaptionProcess. JoyCaption can't place boxes, so it is
+refused before anything loads; models the box test (2026-12-13 spike) found
+unusable join it in LAYOUT_REFUSED_MODELS.
+"""
+from pathlib import Path
+
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Signal
+
+from utils.proc import apply_no_window
+
+JOYCAPTION_ID = "fancyfeast/llama-joycaption-beta-one-hf-llava"
+LAYOUT_REFUSED_MODELS = {JOYCAPTION_ID}
+_REFUSALS = {
+    JOYCAPTION_ID: "JoyCaption can't place boxes. Pick a Qwen 3.5 describe model in "
+                   "Setup for MOSS Layout.",
+}
+_WARNING = "Make sure this describe model is a Qwen-style vision model that can place boxes."
+
+
+def layout_model_problem(model_id: str) -> str:
+    mid = (model_id or "").strip()
+    if mid in LAYOUT_REFUSED_MODELS:
+        return _REFUSALS.get(mid, f"{mid} failed the box test and can't make MOSS layouts. "
+                                  f"Pick another describe model in Setup.")
+    return ""
+
+
+def layout_model_warning(model_id: str) -> str:
+    """A warning for a model the app can't vouch for (a custom ID or a local GGUF)."""
+    from core.describe_models import entry_for_repo
+    mid = (model_id or "").strip()
+    if mid in LAYOUT_REFUSED_MODELS or (entry_for_repo(mid) and mid.startswith("Qwen/")):
+        return ""
+    return _WARNING
+
+
+def build_layout_args(script: str, image: str, out: str, model_id: str = "",
+                      cache_dir: str = "", name: str = "", gguf_model: str = "",
+                      gguf_mmproj: str = "", llama_server: str = "") -> list:
+    args = [script, image, "--out", out]
+    if model_id.strip():
+        args.append(f"--model_id={model_id.strip()}")
+    if cache_dir.strip():
+        args.append(f"--cache_dir={cache_dir.strip()}")
+    if name.strip():
+        args.append(f"--name={name.strip()}")
+    if gguf_model.strip() or llama_server.strip():
+        args += [f"--gguf_model={gguf_model.strip()}",
+                 f"--gguf_mmproj={gguf_mmproj.strip()}",
+                 f"--llama_server={llama_server.strip()}"]
+    return args
+
+
+class MossLayoutProcess(QObject):
+    log_line = Signal(str)
+    finished = Signal(bool)  # True = layout written
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._process = None
+
+    def start(self, sdscripts_path: str, image: str, out: str, model_id: str = "",
+              cache_dir: str = "", name: str = ""):
+        if self.is_running():
+            return
+        from core.env import subprocess_python
+        from core.joycaption import resolve_run_inputs
+        python = subprocess_python(sdscripts_path)
+        script = str(Path(__file__).resolve().parents[1] / "scripts" / "moss_layout_run.py")
+        extra = resolve_run_inputs("", model_id)
+        args = build_layout_args(script, image, out, model_id, cache_dir, name,
+                                 extra["gguf_model"], extra["gguf_mmproj"],
+                                 extra["llama_server"])
+        self._process = QProcess(self)
+        apply_no_window(self._process)
+        self._process.setProcessChannelMode(QProcess.MergedChannels)
+        env = QProcessEnvironment.systemEnvironment()
+        env.insert("PYTHONIOENCODING", "utf-8")
+        env.insert("PYTHONUTF8", "1")
+        env.insert("PYTHONWARNINGS", "ignore::UserWarning")
+        self._process.setProcessEnvironment(env)
+        self._process.readyReadStandardOutput.connect(self._on_read)
+        self._process.finished.connect(self._on_finished)
+        self._process.start(python, args)
+        self.log_line.emit(f"[Layout] {python} {' '.join(args)}")
+
+    def stop(self):
+        if self.is_running():
+            self._process.terminate()
+            if not self._process.waitForFinished(5000):
+                self._process.kill()
+
+    def is_running(self) -> bool:
+        return self._process is not None and self._process.state() != QProcess.NotRunning
+
+    def _on_read(self):
+        if not self._process:
+            return
+        text = bytes(self._process.readAllStandardOutput()).decode("utf-8", errors="replace")
+        for line in text.splitlines():
+            if line.strip():
+                self.log_line.emit(line)
+
+    def _on_finished(self, exit_code: int, _status):
+        ok = exit_code == 0
+        self.log_line.emit("[Layout] Finished." if ok else f"[Layout] Failed (exit code {exit_code}).")
+        self.finished.emit(ok)

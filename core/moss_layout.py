@@ -1,0 +1,200 @@
+"""MOSS Layout drafts from a picture (pure; no Qt).
+
+A draft is the editable layout the Forge extension MOSS Layout loads: canvas size,
+a summary (style, medium, theme) and one box per character, object or piece of
+text, in pixels from the top-left ("abs" / "xyxy"). The describe model gives boxes
+on a 0-1000 scale; the conversion to pixels happens here, never in the model.
+validate_draft mirrors the extension's compile.js, so a file it accepts loads there.
+"""
+import json
+import math
+import re
+
+TARGET_PIXELS = 1024 * 1024
+MIN_BOX_PX = 24          # a box narrower or shorter than this on the canvas is dropped
+MAX_ITEMS = 24
+LABELS = ("character", "object", "text")
+CANVASES = ("single", "multi_panel", "collage")
+ROOT_KEYS = ("width", "height", "bbox_coord_space", "bbox_format", "summary", "items")
+ITEM_KEYS = ("label", "caption", "bbox", "text", "tags")
+SUMMARY_KEYS = ("caption", "meta", "canvas")
+
+FIND_PROMPT = (
+    'Find every character, distinct object and piece of visible text in this image. '
+    'Reply with JSON only: a list of {"label": "character" | "object" | "text", '
+    '"name": short name, "bbox_2d": [x1, y1, x2, y2], "text": exact words (text items '
+    'only)}. Coordinates are 0 to 1000 relative to the full image, from the top-left. '
+    'Copy visible text exactly, keeping its case. Skip the background itself.')
+BOX_PROMPT = (
+    "This is a close crop of one {label} ({name}) from a larger picture. Describe it in "
+    "one to three sentences: what it is, its appearance, colours and pose or position. "
+    "Plain prose, no lists.")
+TEXT_BOX_PROMPT = (
+    'This crop shows the words "{text}". Describe the lettering in one sentence: style, '
+    'colour, size and what it is written on. Quote the words exactly.')
+SUMMARY_PROMPT = (
+    'Describe this whole picture for an image generator. Reply with JSON only: '
+    '{"caption": one paragraph covering the medium and art style, overall theme and '
+    'setting, lighting, colours, and how the main elements are arranged, "meta": two to '
+    'four medium or genre words, "canvas": "single" | "multi_panel" | "collage"}.')
+
+
+class LayoutError(Exception):
+    """A reply or draft that can't become a valid layout; the message says why."""
+
+
+def _round16(v: float) -> int:
+    return max(16, int(round(v / 16.0)) * 16)
+
+
+def canvas_size(w: int, h: int) -> tuple:
+    """The image's size scaled to about 1 MP, aspect kept, sides multiples of 16."""
+    scale = math.sqrt(TARGET_PIXELS / float(w * h))
+    return _round16(w * scale), _round16(h * scale)
+
+
+def to_canvas_box(b, width: int, height: int):
+    """A 0-1000 [x1,y1,x2,y2] box in canvas pixels, clamped; None when too small or reversed."""
+    try:
+        x1, y1, x2, y2 = (float(v) for v in b)
+    except (TypeError, ValueError):
+        return None
+    px = [round(x1 / 1000 * width), round(y1 / 1000 * height),
+          round(x2 / 1000 * width), round(y2 / 1000 * height)]
+    px = [min(max(px[0], 0), width), min(max(px[1], 0), height),
+          min(max(px[2], 0), width), min(max(px[3], 0), height)]
+    if px[2] - px[0] < MIN_BOX_PX or px[3] - px[1] < MIN_BOX_PX:
+        return None
+    return px
+
+
+def extract_json(text: str):
+    """The first JSON object or list in a model reply (thinking and code fences ignored)."""
+    s = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S)
+    s = re.sub(r"```(?:json)?", "", s)
+    decoder = json.JSONDecoder()
+    for i, ch in enumerate(s):
+        if ch in "[{":
+            try:
+                return decoder.raw_decode(s[i:])[0]
+            except ValueError:
+                continue
+    raise LayoutError("the model's reply holds no JSON")
+
+
+def parse_find_reply(text: str) -> list:
+    """The find pass's items: label, name, bbox_2d (0-1000) and text for text items."""
+    data = extract_json(text)
+    if isinstance(data, dict):
+        data = next((v for v in data.values() if isinstance(v, list)), [])
+    if not isinstance(data, list):
+        raise LayoutError("the find reply is not a list of boxes")
+    out = []
+    for entry in data:
+        if not isinstance(entry, dict) or entry.get("label") not in LABELS:
+            continue
+        box = entry.get("bbox_2d")
+        if not (isinstance(box, list) and len(box) == 4
+                and all(isinstance(v, (int, float)) for v in box)):
+            continue
+        if any(v > 1000 for v in box):
+            raise LayoutError("boxes are not on the 0–1000 scale")
+        item = {"label": entry["label"], "name": str(entry.get("name") or entry["label"]),
+                "bbox_2d": list(box)}
+        if entry["label"] == "text":
+            words = str(entry.get("text") or "").strip()
+            if not words:
+                continue
+            item["text"] = words
+        out.append(item)
+    return out
+
+
+def parse_summary_reply(text: str) -> dict:
+    data = extract_json(text)
+    if not isinstance(data, dict):
+        raise LayoutError("the summary reply is not a JSON object")
+    caption = str(data.get("caption") or "").strip()
+    if not caption:
+        raise LayoutError("the summary reply has no caption")
+    meta = [str(m).strip() for m in (data.get("meta") or []) if str(m).strip()]
+    canvas = data.get("canvas") if data.get("canvas") in CANVASES else "single"
+    return {"caption": caption, "meta": meta, "canvas": canvas}
+
+
+def build_draft(width: int, height: int, summary: dict, items: list) -> dict:
+    return {"width": width, "height": height, "bbox_coord_space": "abs",
+            "bbox_format": "xyxy", "summary": summary, "items": items}
+
+
+def _text_ok(v) -> bool:
+    return isinstance(v, str) and bool(v.strip())
+
+
+def validate_draft(d) -> str:
+    """"" when the extension's compile.js would accept the draft, else the first problem."""
+    if not isinstance(d, dict):
+        return "Draft must be a JSON object"
+    unknown = sorted(set(d) - set(ROOT_KEYS))
+    missing = sorted(set(ROOT_KEYS) - set(d))
+    if unknown:
+        return f"Layout draft: unknown fields {unknown}"
+    if missing:
+        return f"Layout draft: missing fields {missing}"
+    w, h = d["width"], d["height"]
+    for name, v in (("width", w), ("height", h)):
+        if not (isinstance(v, int) and not isinstance(v, bool) and v > 0 and v % 16 == 0):
+            return f"{name} must be a positive integer multiple of 16"
+    if d["bbox_coord_space"] != "abs":
+        return "Draft bbox_coord_space must be abs"
+    if d["bbox_format"] != "xyxy":
+        return "Draft bbox_format must be xyxy"
+    s = d["summary"]
+    if not isinstance(s, dict):
+        return "summary must be an object"
+    if sorted(set(s) - set(SUMMARY_KEYS)):
+        return f"summary: unknown fields {sorted(set(s) - set(SUMMARY_KEYS))}"
+    if not _text_ok(s.get("caption")):
+        return "summary.caption must be nonempty text"
+    if "canvas" in s and s["canvas"] not in CANVASES:
+        return "summary.canvas must be single, multi_panel or collage"
+    if "meta" in s and not (isinstance(s["meta"], list) and all(_text_ok(m) for m in s["meta"])):
+        return "summary.meta must be a list of nonempty text"
+    items = d["items"]
+    if not (isinstance(items, list) and items):
+        return "items must be a nonempty flat array"
+    for i, item in enumerate(items):
+        loc = f"items[{i}]"
+        if not isinstance(item, dict):
+            return f"{loc} must be an object"
+        if sorted(set(item) - set(ITEM_KEYS)):
+            return f"{loc}: unknown fields {sorted(set(item) - set(ITEM_KEYS))}"
+        if item.get("label") not in LABELS:
+            return f"{loc}.label must be object, character or text"
+        if not _text_ok(item.get("caption")):
+            return f"{loc}.caption must be nonempty text"
+        if item["label"] == "text" and "text" not in item:
+            return f"{loc}: text items require literal text"
+        if "text" in item and not _text_ok(item["text"]):
+            return f"{loc}.text must be nonempty text"
+        if "tags" in item and not (isinstance(item["tags"], list)
+                                   and all(_text_ok(t) for t in item["tags"])):
+            return f"{loc}.tags must be a list of nonempty text"
+        box = item.get("bbox")
+        if not (isinstance(box, list) and len(box) == 4
+                and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in box)):
+            return f"{loc}.bbox must be [x1,y1,x2,y2]"
+        x1, y1, x2, y2 = box
+        if not (x1 < x2 and y1 < y2):
+            return f"{loc}.bbox must have positive width and height"
+        if not (0 <= x1 and x2 <= w and 0 <= y1 and y2 <= h):
+            return f"{loc}.bbox must lie inside the canvas ({w}x{h})"
+    return ""
+
+
+def crop_rect(box, width: int, height: int, margin: float = 0.10) -> list:
+    """The box widened by `margin` of its own size on each side, clamped to the canvas."""
+    x1, y1, x2, y2 = box
+    mx, my = (x2 - x1) * margin, (y2 - y1) * margin
+    return [max(0, int(x1 - mx)), max(0, int(y1 - my)),
+            min(width, int(math.ceil(x2 + mx))), min(height, int(math.ceil(y2 + my)))]

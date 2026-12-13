@@ -1,5 +1,6 @@
 """MOSS Layout draft core: canvas size, box conversion, reply parsing, draft checks."""
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -8,7 +9,9 @@ import pytest
 
 from core import moss_layout as ml
 
-EXT_JS = Path(r"C:\AI\Apps\Forge Neo\forge-neo\extensions\sd-forge-moss-layout\javascript")
+# Where the MOSS Layout extension lives on this PC (its javascript/ folder is read);
+# the compile.js cross-check is skipped when it isn't set.
+EXT_JS = Path(os.environ.get("MOSS_LAYOUT_EXT", "")) / "javascript"
 
 
 def _draft(**over):
@@ -84,8 +87,9 @@ def test_validate_draft_ok_and_errors():
     assert "inside the canvas" in ml.validate_draft(outside)
 
 
-@pytest.mark.skipif(not (shutil.which("node") and EXT_JS.is_dir()),
-                    reason="needs node and the MOSS Layout extension")
+@pytest.mark.skipif(not (shutil.which("node") and os.environ.get("MOSS_LAYOUT_EXT")
+                         and EXT_JS.is_dir()),
+                    reason="needs node and MOSS_LAYOUT_EXT (the extension folder)")
 def test_draft_compiles_in_extension_js(tmp_path):
     draft_file = tmp_path / "draft.json"
     draft_file.write_text(json.dumps(_draft()), encoding="utf-8")

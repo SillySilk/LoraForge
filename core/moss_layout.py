@@ -30,6 +30,8 @@ FIND_PROMPT = (
     'Find every character and piece of visible text in this image, and only the few '
     f'large objects that are central to the picture (at most {MAX_OBJECTS}). Do not list '
     'small props, anything a character wears or holds, furniture or background clutter. '
+    'Text that sits close together (the lines of one sign, a title block, one speech '
+    'bubble) is one text item with one box around all of it. '
     'Reply with JSON only: a list of {"label": "character" | "object" | "text", '
     '"name": short name, "bbox_2d": [x1, y1, x2, y2], "text": exact words (text items '
     'only)}. Coordinates are 0 to 1000 relative to the full image, from the top-left. '
@@ -76,10 +78,69 @@ def box_prompt(label: str, name: str, omit=frozenset()) -> str:
 
 
 def text_box_prompt(text: str, omit=frozenset()) -> str:
-    looks = "style, size" if "color" in omit else "style, colour, size"
-    return (f'This crop shows the words "{text}". Describe the lettering in one sentence: '
-            f'{looks} and what it is written on. Quote the words exactly.'
-            + _rules(omit, _BOX_RULES))
+    # The words go in the item's own text field; the caption is only how they look.
+    looks = "font or lettering style, size" if "color" in omit else "font or lettering style, size, colour"
+    return (f'This crop shows the words {quoted(text)}. Describe only how the lettering looks, '
+            f'in one sentence: {looks} and what it is written on. Do not quote or repeat '
+            f'the words themselves.' + _rules(omit, _BOX_RULES))
+
+
+def unquoted(text: str) -> str:
+    s = (text or "").strip()
+    while len(s) >= 2 and s[0] in "\"'“" and s[-1] in "\"'”":
+        s = s[1:-1].strip()
+    return s
+
+
+def quoted(text: str) -> str:
+    """The words wrapped in double quotes, as MOSS text fields are written."""
+    return f'"{unquoted(text)}"'
+
+
+def strip_words(caption: str, text: str) -> str:
+    """The caption with the text item's own words (and their quotes) taken out."""
+    out = caption
+    for line in sorted({unquoted(text)} | set(unquoted(text).splitlines()), key=len, reverse=True):
+        line = line.strip()
+        if line:
+            # exact case only, so ordinary prose ("the shop is open") survives
+            out = re.sub(r"[\"'“”‘’]?(?<![\w-])" + re.escape(line) + r"(?![\w-])[\"'“”‘’]?",
+                         "", out)
+    out = re.sub(r"\s+([,.;:])", r"\1", re.sub(r"\s{2,}", " ", out)).strip()
+    return re.sub(r"^[,.;:\s]+", "", out)
+
+
+def _near(a, b) -> bool:
+    """Two text boxes close enough to read as one block (gap under half a line)."""
+    gap = 0.5 * min(a[3] - a[1], b[3] - b[1])
+    return not (a[2] + gap < b[0] or b[2] + gap < a[0] or a[3] + gap < b[1] or b[3] + gap < a[1])
+
+
+def merge_text(boxed: list) -> list:
+    """Text boxes that sit close together merged into one, words joined in reading
+    order (top to bottom, then left to right), one box around them all."""
+    texts = [eb for eb in boxed if eb[0]["label"] == "text"]
+    groups = [[eb] for eb in texts]
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(groups)):
+            for j in range(i + 1, len(groups)):
+                if any(_near(a[1], b[1]) for a in groups[i] for b in groups[j]):
+                    groups[i] += groups.pop(j)
+                    merged = True
+                    break
+            if merged:
+                break
+    out = [eb for eb in boxed if eb[0]["label"] != "text"]
+    for g in groups:
+        g.sort(key=lambda eb: (eb[1][1], eb[1][0]))
+        box = [min(b[0] for _, b in g), min(b[1] for _, b in g),
+               max(b[2] for _, b in g), max(b[3] for _, b in g)]
+        words = "\n".join(unquoted(e["text"]) for e, _ in g)
+        out.append(({"label": "text", "name": g[0][0]["name"], "text": words,
+                     "bbox_2d": g[0][0]["bbox_2d"]}, box))
+    return out
 
 
 def summary_prompt(omit=frozenset(), mention=()) -> str:
@@ -376,6 +437,7 @@ def make_layout(image, ask, omit=frozenset(), log=print):
             log(f"[Layout] dropped a box too small to use: {entry['name']}")
             continue
         boxed.append((entry, box))
+    boxed = merge_text(boxed)
     boxed, folded = thin_objects(boxed, width, height)
     if folded:
         log(f"[Layout] left in the captions, not boxed: {', '.join(folded)}")
@@ -408,6 +470,8 @@ def make_layout(image, ask, omit=frozenset(), log=print):
         else:
             prompt = box_prompt(entry["label"], entry["name"], omit)
         caption = clean_caption(ask(crop, prompt, 256))
+        if entry["label"] == "text":
+            caption = strip_words(caption, entry["text"])
         if not caption:
             log(f"[Layout] no caption for {entry['name']}; box left out.")
             continue
@@ -415,7 +479,7 @@ def make_layout(image, ask, omit=frozenset(), log=print):
             caption = f"Character {numbers[id(eb)]}: {caption}"
         item = {"label": entry["label"], "caption": caption, "bbox": box}
         if "text" in entry:
-            item["text"] = entry["text"]
+            item["text"] = quoted(entry["text"])
         items.append(item)
         log(f"[Layout] ({len(items)}/{len(boxed)}) {entry['label']}: {caption[:60]}")
     if not items:

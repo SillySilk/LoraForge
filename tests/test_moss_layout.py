@@ -135,7 +135,7 @@ def test_make_layout_with_fake_ask():
     d = ml.make_layout(img, ask)
     assert ml.validate_draft(d) == ""
     assert len(d["items"]) == 2
-    assert next(i for i in d["items"] if i["label"] == "text")["text"] == "OPEN"
+    assert next(i for i in d["items"] if i["label"] == "text")["text"] == '"OPEN"'
     assert (d["width"], d["height"]) == ml.canvas_size(*img.size)
 
 
@@ -198,7 +198,7 @@ def test_no_omit_prompts_unchanged():
     ask = _FakeAsk(_TWO_CHARS_AND_TEXT)
     ml.make_layout(_image(), ask)
     assert _summary_prompt(ask) == ml.SUMMARY_PROMPT
-    assert all("Do not" not in p for p in _box_prompts(ask))
+    assert all(rule not in p for p in _box_prompts(ask) for rule in ml._RULES.values())
 
 
 def test_small_held_and_extra_objects_fold_into_captions():
@@ -219,6 +219,30 @@ def test_small_held_and_extra_objects_fold_into_captions():
         assert name in summary.split("Mention these in the caption too:", 1)[1]
     assert any("not boxed" in line for line in lines)
     assert "hold or carry" in next(p for p in _box_prompts(ask) if "one character" in p)
+
+
+def test_nearby_text_merges_into_one_quoted_box():
+    ask = _FakeAsk(
+        '[{"label":"character","name":"cook","bbox_2d":[0,0,400,1000]},'
+        '{"label":"text","name":"sign","bbox_2d":[500,100,900,160],"text":"HOT"},'
+        '{"label":"text","name":"sign","bbox_2d":[500,180,900,240],"text":"\\"SOUP\\""},'
+        '{"label":"text","name":"tag","bbox_2d":[500,800,700,860],"text":"Exit"}]')
+    d = ml.make_layout(_image(), ask)
+    texts = [i for i in d["items"] if i["label"] == "text"]
+    assert sorted(i["text"] for i in texts) == ['"Exit"', '"HOT\nSOUP"']
+    sign = next(i for i in texts if "HOT" in i["text"])
+    assert sign["bbox"][1] < sign["bbox"][3] and sign["bbox"][3] >= ml.to_canvas_box(
+        [500, 180, 900, 240], d["width"], d["height"])[3]
+    for p in _box_prompts(ask):
+        if p.startswith("This crop shows"):
+            assert "Do not quote or repeat" in p
+
+
+def test_text_caption_drops_the_words():
+    assert ml.strip_words('Bold red letters reading "HOT SOUP" on a board.', "HOT SOUP") \
+        == "Bold red letters reading on a board."
+    assert ml.strip_words("An open-air chalkboard, the word OPEN in white.", "OPEN") \
+        == "An open-air chalkboard, the word in white."
 
 
 def test_unknown_omit_key_raises():

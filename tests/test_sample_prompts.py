@@ -90,3 +90,29 @@ def test_multi_paragraph_caption_is_one_prompt(tmp_path):
     # split it into several previews.
     _make_captioned_dataset(tmp_path, {"a": "First paragraph.\nSecond one.\n\nThird."})
     assert grab_caption_blocks(str(tmp_path), 3) == ["First paragraph. Second one. Third."]
+
+
+def test_previews_top_up_one_character_to_three(tmp_path):
+    from core.sample_prompts import preview_caption_blocks
+    _make_captioned_dataset(tmp_path, {
+        "ann": "Ann reads on a bench.", "b": "A quiet street.", "c": "A red door.",
+        "d": "A tall tree."})
+    _roster(tmp_path, ["Ann"], {"ann.png": ["Ann"]})
+    blocks = preview_caption_blocks(str(tmp_path), 3, rng=random.Random(0))
+    assert len(blocks) == 3 and len(set(blocks)) == 3
+    assert blocks[0] == "Ann reads on a bench."  # the character's own preview comes first
+
+
+def test_previews_keep_one_per_character_past_the_minimum(tmp_path):
+    from core.sample_prompts import preview_caption_blocks
+    names = ["Ann", "Bob", "Cy", "Dee"]
+    _make_captioned_dataset(tmp_path, {n.lower(): f"{n} alone." for n in names})
+    _roster(tmp_path, names, {f"{n.lower()}.png": [n] for n in names})
+    blocks = preview_caption_blocks(str(tmp_path), 3, rng=random.Random(0))
+    assert blocks == [f"{n} alone." for n in names]
+
+
+def test_previews_without_roster_are_random_minimum(tmp_path):
+    from core.sample_prompts import preview_caption_blocks
+    _make_captioned_dataset(tmp_path, {c: f"caption {c}" for c in "abcde"})
+    assert len(preview_caption_blocks(str(tmp_path), 3, rng=random.Random(0))) == 3

@@ -249,6 +249,9 @@ class TrainTab(QWidget):
         self._preview_timer = QTimer(self)
         self._preview_timer.setInterval(3000)
         self._preview_timer.timeout.connect(self._poll_sample_dir)
+        # Set while a queued (Batch) run trains: returns that run's preview folder, so
+        # its samples show here just like a run started from this tab.
+        self._batch_samples = None
         # Injected by MainWindow so this tab can see the OTHER two GPU-owning surfaces
         # (Dataset, Batch) without importing them; defaults to a no-op so a standalone
         # TrainTab() (as in tests) keeps working.
@@ -417,8 +420,8 @@ class TrainTab(QWidget):
         self._caption_style = preset.caption_style
         every = self._sample_every()
         self._sample_count_lbl.setText(
-            f"{SAMPLE_COUNT} preview images per epoch." if every == 1
-            else f"{SAMPLE_COUNT} preview images every {every} epochs.")
+            f"{SAMPLE_COUNT}+ preview images per epoch (one per character)." if every == 1
+            else f"{SAMPLE_COUNT}+ preview images every {every} epochs (one per character).")
         self._recalculate()
         self.model_changed.emit(model_id)
 
@@ -2036,12 +2039,10 @@ class TrainTab(QWidget):
             self._sample_prompts_edit.clear()
 
     def _fill_sample_prompts(self, folder_path: str):
-        """Drop verbatim caption blocks into the box: one per named subject when the set
-        has a character roster (each preview checks a different person), otherwise N
-        random blocks (N = preview count)."""
-        from core.sample_prompts import character_caption_blocks, grab_caption_blocks
-        blocks = (character_caption_blocks(folder_path)
-                  or grab_caption_blocks(folder_path, SAMPLE_COUNT))
+        """Drop verbatim caption blocks into the box: one per named character, topped up
+        with random captions to at least SAMPLE_COUNT previews."""
+        from core.sample_prompts import preview_caption_blocks
+        blocks = preview_caption_blocks(folder_path, SAMPLE_COUNT)
         if not blocks:
             return
         self._sample_prompts_edit.setPlainText("\n".join(blocks))
@@ -2599,13 +2600,32 @@ class TrainTab(QWidget):
     # Live sample preview
     # ------------------------------------------------------------------
 
-    def _poll_sample_dir(self):
-        if not self._output_dir:
+    def follow_batch_samples(self, provider):
+        """A queued run started training: show its previews here. `provider` returns
+        its preview folder (OneTrainer only knows it once the session has started)."""
+        self._batch_samples = provider
+        self._last_preview = None
+        self._preview_timer.start()
+        self._poll_sample_dir()
+
+    def unfollow_batch_samples(self):
+        """The queued run stopped training: keep its final previews on screen."""
+        if self._batch_samples is None:
             return
+        self._poll_sample_dir()
+        self._batch_samples = None
+        self._preview_timer.stop()
+
+    def _poll_sample_dir(self):
         from pathlib import Path
         from core.dataset_manager import latest_files
-        folder = self._samples_dir()
-        if self._run_engine == models.ONETRAINER:
+        if self._batch_samples is not None:
+            folder = self._batch_samples() or ""
+        elif self._output_dir:
+            folder = self._samples_dir()
+        else:
+            return
+        if self._batch_samples is not None or self._run_engine == models.ONETRAINER:
             # OneTrainer writes each prompt's previews into its own subfolder.
             from core.dataset_manager import SUPPORTED_EXTENSIONS
             root = Path(folder) if folder else None
@@ -2721,6 +2741,11 @@ class TrainTab(QWidget):
         from core.samples import prompt_for_file
         lora_name = self._lora_name_edit.text().strip()
         prompts_file = str(Path(self._run_dir()) / "configs" / f"{lora_name}_sample.txt")
+        # A queued run's sample sits in its own {run_dir}/sample, named for its LoRA.
+        run_dir = Path(path).parent.parent
+        own = run_dir / "configs" / f"{run_dir.name}_sample.txt"
+        if Path(path).parent.name == "sample" and own.is_file():
+            prompts_file = str(own)
         prompt = prompt_for_file(path, prompts_file)
         if prompt is None:
             prompt = "Prompt not found (the run's sample-prompts file may have moved or changed)."

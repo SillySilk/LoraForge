@@ -74,3 +74,17 @@ def character_caption_blocks(folder, rng=None):
         used.add(name)
         out.append(_one_line(captions[name]))
     return out
+
+
+def preview_caption_blocks(folder, minimum: int = 3, rng=None):
+    """The sample prompts a run previews with: one per named character (so every
+    character's likeness is checked by name), topped up with other random captions
+    until there are at least `minimum`. A set with no roster gets `minimum` random
+    captions. No caption is used twice; a set with fewer captions yields them all."""
+    rng = rng or random
+    out = character_caption_blocks(folder, rng=rng)
+    if len(out) >= minimum:
+        return out
+    taken = set(out)
+    extra = [b for b in grab_caption_blocks(folder, 10 ** 6, rng=rng) if b not in taken]
+    return out + extra[:minimum - len(out)]

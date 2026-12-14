@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from core import models
-from core.batch import BatchRunner, save_queue, load_queue, RUNNING, DONE, FAILED
+from core.batch import BatchRunner, save_queue, load_queue, RUNNING, DONE, FAILED, TRAINING
 from core.batch_status import StatusWriter, default_status_path
 
 QUEUE_PATH = str(Path(__file__).resolve().parents[1] / "batch_queue.json")
@@ -32,6 +32,7 @@ _STATUS_COLOR = {
 
 class BatchTab(QWidget):
     run_done = Signal(object, bool)   # the RunDefinition that finished, success
+    training_watch = Signal(bool)     # a queued run started (True) / stopped (False) training
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -452,8 +453,14 @@ class BatchTab(QWidget):
         self._phase_idx = idx
         self._phase_text = phase
         self._refresh_queue()
+        self.training_watch.emit(phase == TRAINING)
+
+    def samples_dir(self) -> str:
+        """The training run's preview folder, for the Train tab's sample gallery."""
+        return self._runner.samples_dir()
 
     def _on_run_finished(self, idx: int, success: bool):
+        self.training_watch.emit(False)
         if 0 <= idx < len(self._runs):
             self.run_done.emit(self._runs[idx], bool(success))
         if idx == self._phase_idx:

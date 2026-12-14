@@ -159,15 +159,16 @@ def resolve_sample_prompts(run: RunDefinition):
     """The sample prompts a queued run should actually render with.
 
     Prefer the run's own snapshot; when it's empty (e.g. the set was queued before the
-    dataset was captioned), draw SAMPLE_COUNT random verbatim captions from the run's
-    dataset at execution time. Returns a list (possibly empty for a captionless dataset).
+    dataset was captioned, or a per-character run), draw them from the run's dataset at
+    execution time: one per named character, topped up to at least SAMPLE_COUNT.
+    Returns a list (possibly empty for a captionless dataset).
     """
     prompts = [p.strip() for p in (run.sample_prompts or []) if p and p.strip()]
     if prompts:
         return prompts
-    from core.sample_prompts import grab_caption_blocks
+    from core.sample_prompts import preview_caption_blocks
     from core.settings import SAMPLE_COUNT
-    return grab_caption_blocks(run.dataset_folder, SAMPLE_COUNT)
+    return preview_caption_blocks(run.dataset_folder, SAMPLE_COUNT)
 
 
 def _default_onetrainer_session(parent):
@@ -226,6 +227,15 @@ class BatchRunner(QObject):
 
     def is_running(self) -> bool:
         return self._running
+
+    def samples_dir(self) -> str:
+        """Where the run now training writes its preview images ("" when none is)."""
+        if self._session is not None:
+            return self._session.samples_dir()
+        if self._running and 0 <= self._idx < len(self._runs):
+            run = self._runs[self._idx]
+            return str(Path(run_output_dir(run.output_dir, run.lora_name)) / "sample")
+        return ""
 
     def start(self, runs, continue_on_error: bool = True, skip_done: bool = True):
         if self._running or not runs:

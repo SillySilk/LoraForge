@@ -483,6 +483,10 @@ class MainWindow(QMainWindow):
         self._home_tab.free_memory_requested.connect(self._free_memory)
         self._home_tab.compare_requested.connect(self._open_compare)
         self._batch_tab.run_done.connect(self._on_batch_run_done)
+        # Queued runs (Batch, Style + Characters) preview on the Train tab too.
+        self._batch_tab.training_watch.connect(
+            lambda on: self._train_tab.follow_batch_samples(self._batch_tab.samples_dir)
+            if on else self._train_tab.unfollow_batch_samples())
         self._compare_root = None        # sets/ root for comparison records (tests: tmp)
         self._comparisons_shown = set()
         self._train_tab.config_overrides_changed.connect(self._home_tab.set_advanced_count)

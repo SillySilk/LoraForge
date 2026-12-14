@@ -108,6 +108,15 @@ def test_resolve_sample_prompts_grabs_from_dataset_when_empty(tmp_path):
     assert resolve_sample_prompts(rd) == ["a cat on a mat"]
 
 
+def test_runner_samples_dir_follows_the_training_run(tmp_path):
+    from core.batch import BatchRunner
+    runner = BatchRunner()
+    assert runner.samples_dir() == ""
+    runner._runs = [_rd(output_dir=str(tmp_path), lora_name="hero")]
+    runner._idx, runner._running = 0, True
+    assert Path(runner.samples_dir()) == tmp_path / "hero" / "sample"
+
+
 def test_resolve_sample_prompts_captionless_dataset_returns_empty(tmp_path):
     from core.batch import resolve_sample_prompts
     rd = _rd(dataset_folder=str(tmp_path), sample_prompts=[])

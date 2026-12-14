@@ -19,8 +19,17 @@ ROOT_KEYS = ("width", "height", "bbox_coord_space", "bbox_format", "summary", "i
 ITEM_KEYS = ("label", "caption", "bbox", "text", "tags")
 SUMMARY_KEYS = ("caption", "meta", "canvas")
 
+# Object boxes are for the few large things the picture is about (maintainer decision
+# 2026-12-13): props, worn or held items and clutter go in the character and main
+# captions instead, so the layout isn't crowded with small object boxes.
+MAX_OBJECTS = 3
+MIN_OBJECT_SHARE = 0.04   # an object box under this share of the canvas is not boxed
+INSIDE_CHARACTER = 0.6    # an object this much inside a character box belongs to them
+
 FIND_PROMPT = (
-    'Find every character, distinct object and piece of visible text in this image. '
+    'Find every character and piece of visible text in this image, and only the few '
+    f'large objects that are central to the picture (at most {MAX_OBJECTS}). Do not list '
+    'small props, anything a character wears or holds, furniture or background clutter. '
     'Reply with JSON only: a list of {"label": "character" | "object" | "text", '
     '"name": short name, "bbox_2d": [x1, y1, x2, y2], "text": exact words (text items '
     'only)}. Coordinates are 0 to 1000 relative to the full image, from the top-left. '
@@ -50,7 +59,8 @@ def _rules(omit, keys=OMIT_KEYS) -> str:
 
 _CHARACTER_NO_FEATURES = (
     "This is a close crop of one character from a larger picture. Describe in one to three "
-    "sentences where they are, what they are doing, their pose, expression and clothing. "
+    "sentences where they are, what they are doing, their pose, expression and clothing, "
+    "and anything they hold or carry. "
     'Call them "they". Do not describe their physical features: no hair colour, length or '
     "style, skin tone, eye colour, face shape, build or age.")
 
@@ -59,9 +69,10 @@ def box_prompt(label: str, name: str, omit=frozenset()) -> str:
     if label == "character" and "characters" in omit:
         return _CHARACTER_NO_FEATURES + _rules(omit, _BOX_RULES)
     looks = "its appearance and pose" if "color" in omit else "its appearance, colours and pose"
+    held = " Include anything they wear, hold or carry." if label == "character" else ""
     return (f"This is a close crop of one {label} ({name}) from a larger picture. Describe it "
             f"in one to three sentences: what it is, {looks} or position. Plain prose, no "
-            f"lists." + _rules(omit, _BOX_RULES))
+            f"lists." + held + _rules(omit, _BOX_RULES))
 
 
 def text_box_prompt(text: str, omit=frozenset()) -> str:
@@ -71,7 +82,7 @@ def text_box_prompt(text: str, omit=frozenset()) -> str:
             + _rules(omit, _BOX_RULES))
 
 
-def summary_prompt(omit=frozenset()) -> str:
+def summary_prompt(omit=frozenset(), mention=()) -> str:
     parts = []
     if "style" not in omit:
         parts.append("the medium and art style")
@@ -83,9 +94,43 @@ def summary_prompt(omit=frozenset()) -> str:
     parts.append("how the main elements are arranged")
     covering = ", ".join(parts[:-1]) + ", and " + parts[-1]
     meta = "" if "style" in omit else ', "meta": two to four medium or genre words'
+    also = (" Mention these in the caption too: " + ", ".join(mention) + ".") if mention else ""
     return ('Describe this whole picture for an image generator. Reply with JSON only: '
             '{"caption": one paragraph covering ' + covering + meta +
-            ', "canvas": "single" | "multi_panel" | "collage"}.' + _rules(omit))
+            ', "canvas": "single" | "multi_panel" | "collage"}.' + also + _rules(omit))
+
+
+def _area(b) -> float:
+    return max(0, b[2] - b[0]) * max(0, b[3] - b[1])
+
+
+def _inside_share(inner, outer) -> float:
+    """How much of `inner` lies within `outer`, 0 to 1."""
+    ix = max(0, min(inner[2], outer[2]) - max(inner[0], outer[0]))
+    iy = max(0, min(inner[3], outer[3]) - max(inner[1], outer[1]))
+    a = _area(inner)
+    return (ix * iy) / a if a else 0.0
+
+
+def thin_objects(boxed: list, width: int, height: int):
+    """Keep only large, central object boxes: drop ones mostly inside a character box,
+    ones too small, and all but the MAX_OBJECTS largest. Returns (kept, dropped names)."""
+    chars = [b for e, b in boxed if e["label"] == "character"]
+    objects, dropped = [], []
+    for eb in boxed:
+        entry, box = eb
+        if entry["label"] != "object":
+            continue
+        if any(_inside_share(box, c) >= INSIDE_CHARACTER for c in chars) \
+                or _area(box) < MIN_OBJECT_SHARE * width * height:
+            dropped.append(eb)
+        else:
+            objects.append(eb)
+    objects.sort(key=lambda eb: _area(eb[1]), reverse=True)
+    dropped += objects[MAX_OBJECTS:]
+    gone = set(id(eb) for eb in dropped)
+    names = list(dict.fromkeys(eb[0]["name"] for eb in dropped))
+    return [eb for eb in boxed if id(eb) not in gone], names
 
 
 SUMMARY_PROMPT = summary_prompt()
@@ -331,6 +376,9 @@ def make_layout(image, ask, omit=frozenset(), log=print):
             log(f"[Layout] dropped a box too small to use: {entry['name']}")
             continue
         boxed.append((entry, box))
+    boxed, folded = thin_objects(boxed, width, height)
+    if folded:
+        log(f"[Layout] left in the captions, not boxed: {', '.join(folded)}")
     if not boxed:
         log("[Layout] no usable boxes in this image; no layout written.")
         return None
@@ -374,7 +422,7 @@ def make_layout(image, ask, omit=frozenset(), log=print):
         log("[Layout] no box got a caption; no layout written.")
         return None
     try:
-        summary = parse_summary_reply(ask(image, summary_prompt(omit), 512))
+        summary = parse_summary_reply(ask(image, summary_prompt(omit, folded), 512))
     except LayoutError as e:
         log(f"[Layout] the summary pass failed: {e}")
         return None

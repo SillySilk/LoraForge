@@ -201,6 +201,26 @@ def test_no_omit_prompts_unchanged():
     assert all("Do not" not in p for p in _box_prompts(ask))
 
 
+def test_small_held_and_extra_objects_fold_into_captions():
+    ask = _FakeAsk(
+        '[{"label":"character","name":"cook","bbox_2d":[0,0,500,1000]},'
+        '{"label":"object","name":"spoon","bbox_2d":[100,400,300,700]},'      # in the cook's box
+        '{"label":"object","name":"cup","bbox_2d":[900,900,950,950]},'        # too small
+        '{"label":"object","name":"stove","bbox_2d":[550,0,1000,500]},'
+        '{"label":"object","name":"table","bbox_2d":[550,500,1000,1000]},'
+        '{"label":"object","name":"shelf","bbox_2d":[550,0,800,300]},'
+        '{"label":"object","name":"rug","bbox_2d":[550,700,750,900]}]')
+    lines = []
+    d = ml.make_layout(_image(), ask, log=lines.append)
+    objects = [i for i in d["items"] if i["label"] == "object"]
+    assert len(objects) == ml.MAX_OBJECTS
+    summary = _summary_prompt(ask)
+    for name in ("spoon", "cup", "rug"):
+        assert name in summary.split("Mention these in the caption too:", 1)[1]
+    assert any("not boxed" in line for line in lines)
+    assert "hold or carry" in next(p for p in _box_prompts(ask) if "one character" in p)
+
+
 def test_unknown_omit_key_raises():
     with pytest.raises(ValueError):
         ml.make_layout(_image(), _FakeAsk("[]"), omit={"hats"})

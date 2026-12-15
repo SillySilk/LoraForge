@@ -10,7 +10,7 @@ import json
 import math
 import re
 
-TARGET_PIXELS = 1024 * 1024
+MIN_SIDE = 1280   # the canvas's shorter side, in pixels (maintainer decision 2026-12-14)
 MIN_BOX_PX = 24          # a box narrower or shorter than this on the canvas is dropped
 MAX_ITEMS = 24
 LABELS = ("character", "object", "text")
@@ -206,8 +206,9 @@ def _round16(v: float) -> int:
 
 
 def canvas_size(w: int, h: int) -> tuple:
-    """The image's size scaled to about 1 MP, aspect kept, sides multiples of 16."""
-    scale = math.sqrt(TARGET_PIXELS / float(w * h))
+    """The image's size scaled so its shorter side is MIN_SIDE, aspect kept, sides
+    multiples of 16 (MIN_SIDE is one, so the shorter side lands on it exactly)."""
+    scale = MIN_SIDE / float(min(w, h))
     return _round16(w * scale), _round16(h * scale)
 
 

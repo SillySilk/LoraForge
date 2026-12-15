@@ -296,3 +296,10 @@ def test_leave_out_boxes_replace_name_in_layout_mode(tmp_path, monkeypatch):
     finally:
         tab._cleanup()
         _reset_style(tab)
+
+
+def test_browse_start_uses_saved_folder_or_nearest_parent(tmp_path):
+    from ui.caption_tab import browse_start
+    assert browse_start(str(tmp_path)) == str(tmp_path)
+    assert browse_start(str(tmp_path / "gone" / "deeper")) == str(tmp_path)
+    assert browse_start("") == ""

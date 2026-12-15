@@ -55,6 +55,14 @@ def is_image(path: str) -> bool:
     return Path(path).suffix.lower() in IMAGE_EXTS
 
 
+def browse_start(saved: str) -> str:
+    """The remembered folder, or its nearest parent still on disk when it was moved."""
+    p = Path(saved) if saved else None
+    while p is not None and not p.is_dir():
+        p = p.parent if p.parent != p else None
+    return str(p) if p is not None else ""
+
+
 def stage_image(image_path: str) -> str:
     """Copy the image into a fresh temp folder; return that folder."""
     folder = tempfile.mkdtemp(prefix="af_caption_")
@@ -378,11 +386,12 @@ class CaptionTab(QWidget):
     # ---- actions ------------------------------------------------------------
 
     def _browse(self):
-        start = QSettings(SETTINGS_ORG, SETTINGS_APP).value(_KEY_DIR, "")
+        settings = QSettings(SETTINGS_ORG, SETTINGS_APP)
         path, _ = QFileDialog.getOpenFileName(
-            self, "Choose an image", start,
+            self, "Choose an image", browse_start(settings.value(_KEY_DIR, "")),
             "Images (" + " ".join(f"*{e}" for e in IMAGE_EXTS) + ")")
         if path:
+            settings.setValue(_KEY_DIR, str(Path(path).parent))
             self.load_image(path)
 
     def _start(self):
@@ -511,7 +520,7 @@ class CaptionTab(QWidget):
 
     def _keep_pasted_image(self) -> bool:
         """Ask where the pasted image goes and copy it there; False when cancelled."""
-        start = QSettings(SETTINGS_ORG, SETTINGS_APP).value(_KEY_DIR, "")
+        start = browse_start(QSettings(SETTINGS_ORG, SETTINGS_APP).value(_KEY_DIR, ""))
         dest, _ = QFileDialog.getSaveFileName(
             self, "Save the pasted image", str(Path(start or ".") / "pasted.png"),
             "PNG image (*.png)")

@@ -26,7 +26,13 @@ def _draft(**over):
 
 
 def test_canvas_size_square():
-    assert ml.canvas_size(2000, 2000) == (1024, 1024)
+    assert ml.canvas_size(2000, 2000) == (1280, 1280)
+    assert ml.canvas_size(512, 512) == (1280, 1280)
+
+
+def test_canvas_size_short_side_is_1280():
+    assert ml.canvas_size(1536, 1024) == (1920, 1280)
+    assert ml.canvas_size(768, 1344) == (1280, 2240)
 
 
 def test_canvas_size_keeps_aspect():

@@ -33,7 +33,8 @@ FIND_PROMPT = (
     'Text that sits close together (the lines of one sign, a title block, one speech '
     'bubble) is one text item with one box around all of it. '
     'Reply with JSON only: a list of {"label": "character" | "object" | "text", '
-    '"name": short name, "bbox_2d": [x1, y1, x2, y2], "text": exact words (text items '
+    '"name": the character\'s own name if you recognise them, otherwise a short label '
+    'that tells them apart (for example "man in a suit"), "bbox_2d": [x1, y1, x2, y2], "text": exact words (text items '
     'only)}. Coordinates are 0 to 1000 relative to the full image, from the top-left. '
     'Copy visible text exactly, keeping its case. Skip the background itself.')
 # What the Caption tab's "Leave out" boxes can drop (maintainer decision 2026-12-13):
@@ -49,8 +50,7 @@ _RULES = {
     "text": "Do not mention or quote any visible writing.",
     "characters": ("Do not describe any character's physical features (hair, skin, eyes, face, "
                    "build or age); refer to them only as Character 1, Character 2 and so on, "
-                   "numbered from left to right. Their clothing, pose, expressions and actions may be "
-                   "described."),
+                   "numbered from left to right. Their clothing may be described."),
 }
 _BOX_RULES = ("style", "color", "lighting", "text")
 
@@ -59,22 +59,50 @@ def _rules(omit, keys=OMIT_KEYS) -> str:
     return "".join(" " + _RULES[k] for k in keys if k in omit)
 
 
-_CHARACTER_NO_FEATURES = (
-    "This is a close crop of one character from a larger picture. Describe in one to three "
-    "sentences where they are, what they are doing, their pose, expression and clothing, "
-    "and anything they hold or carry. "
-    'Call them "they". Do not describe their physical features: no hair colour, length or '
-    "style, skin tone, eye colour, face shape, build or age.")
+# Who a character is and how they look go in the main caption; their box says only
+# what they are doing (maintainer decision 2026-12-16). Saying both in both places
+# makes the generator draw the character twice.
+def character_box_prompt(name: str, omit=frozenset()) -> str:
+    return (f'This is a close crop of one character ({name}) from a larger picture. In one '
+            f'or two sentences starting with "{name}", say only what they are doing: their '
+            f'pose, action and expression, and anything they hold or carry. Do not describe '
+            f'how they look or what they wear (no hair, skin, eyes, face, build, age or '
+            f'clothing) and do not describe the setting; the main caption covers those.'
+            + _rules(omit, _BOX_RULES))
+
+
+def with_name(caption: str, name: str) -> str:
+    """The caption led by the character's name, added when the model left it off."""
+    return caption if caption.lower().startswith(name.lower()) else f"{name}: {caption}"
+
+
+def character_names(boxed: list, omit=frozenset()) -> dict:
+    """id(entry-box pair) -> the name a character goes by in both the main caption and
+    their box: Character 1, 2... left to right with "characters" left out, else the find
+    pass's name, numbered left to right where two share one."""
+    chars = sorted((eb for eb in boxed if eb[0]["label"] == "character"),
+                   key=lambda eb: eb[1][0] + eb[1][2])
+    if "characters" in omit:
+        return {id(eb): f"Character {n}" for n, eb in enumerate(chars, 1)}
+    counts, seen, out = {}, {}, {}
+    for eb in chars:
+        counts[eb[0]["name"].lower()] = counts.get(eb[0]["name"].lower(), 0) + 1
+    for eb in chars:
+        name = eb[0]["name"]
+        if counts[name.lower()] > 1:
+            seen[name.lower()] = seen.get(name.lower(), 0) + 1
+            name = f"{name} {seen[name.lower()]}"
+        out[id(eb)] = name
+    return out
 
 
 def box_prompt(label: str, name: str, omit=frozenset()) -> str:
-    if label == "character" and "characters" in omit:
-        return _CHARACTER_NO_FEATURES + _rules(omit, _BOX_RULES)
+    if label == "character":
+        return character_box_prompt(name, omit)
     looks = "its appearance and pose" if "color" in omit else "its appearance, colours and pose"
-    held = " Include anything they wear, hold or carry." if label == "character" else ""
     return (f"This is a close crop of one {label} ({name}) from a larger picture. Describe it "
             f"in one to three sentences: what it is, {looks} or position. Plain prose, no "
-            f"lists." + held + _rules(omit, _BOX_RULES))
+            f"lists." + _rules(omit, _BOX_RULES))
 
 
 def text_box_prompt(text: str, omit=frozenset()) -> str:
@@ -143,7 +171,7 @@ def merge_text(boxed: list) -> list:
     return out
 
 
-def summary_prompt(omit=frozenset(), mention=()) -> str:
+def summary_prompt(omit=frozenset(), mention=(), characters=()) -> str:
     parts = []
     if "style" not in omit:
         parts.append("the medium and art style")
@@ -152,13 +180,20 @@ def summary_prompt(omit=frozenset(), mention=()) -> str:
         parts.append("lighting")
     if "color" not in omit:
         parts.append("colours")
-    parts.append("how the main elements are arranged")
     covering = ", ".join(parts[:-1]) + ", and " + parts[-1]
     meta = "" if "style" in omit else ', "meta": two to four medium or genre words'
     also = (" Mention these in the caption too: " + ", ".join(mention) + ".") if mention else ""
+    who = ""
+    if characters:
+        looks = ("what they wear" if "characters" in omit
+                 else "their build, skin, hair, face and clothing")
+        who = (" Describe how each character looks (" + looks + "), calling them exactly: "
+               + ", ".join(characters) + ". Do not say what any character is doing, their "
+               "pose or expression, or where they are in the picture; each has its own box "
+               "for that.")
     return ('Describe this whole picture for an image generator. Reply with JSON only: '
             '{"caption": one paragraph covering ' + covering + meta +
-            ', "canvas": "single" | "multi_panel" | "collage"}.' + also + _rules(omit))
+            ', "canvas": "single" | "multi_panel" | "collage"}.' + who + also + _rules(omit))
 
 
 def _area(b) -> float:
@@ -451,15 +486,12 @@ def make_layout(image, ask, omit=frozenset(), log=print):
         log(f"[Layout] kept the {MAX_ITEMS} largest of {len(boxed)} boxes.")
         boxed = [eb for eb in boxed if id(eb) in keep]
 
-    numbers = {}
-    if "characters" in omit:     # left to right by box centre, as the summary is told
-        chars = sorted((eb for eb in boxed if eb[0]["label"] == "character"),
-                       key=lambda eb: eb[1][0] + eb[1][2])
-        numbers = {id(eb): n for n, eb in enumerate(chars, 1)}
-        boxed.sort(key=lambda eb: numbers.get(id(eb), 0))   # listed in number order
+    names = character_names(boxed, omit)
+    order = {k: n for n, k in enumerate(names)}   # characters listed left to right
+    boxed.sort(key=lambda eb: order.get(id(eb), -1))
 
     sx, sy = iw / width, ih / height
-    items = []
+    items, captioned = [], set()
     for eb in boxed:
         entry, box = eb
         x1, y1, x2, y2 = crop_rect(box, width, height)
@@ -469,25 +501,27 @@ def make_layout(image, ask, omit=frozenset(), log=print):
         if entry["label"] == "text":
             prompt = text_box_prompt(entry["text"], omit)
         else:
-            prompt = box_prompt(entry["label"], entry["name"], omit)
+            prompt = box_prompt(entry["label"], names.get(id(eb), entry["name"]), omit)
         caption = clean_caption(ask(crop, prompt, 256))
         if entry["label"] == "text":
             caption = strip_words(caption, entry["text"])
         if not caption:
             log(f"[Layout] no caption for {entry['name']}; box left out.")
             continue
-        if id(eb) in numbers:
-            caption = f"Character {numbers[id(eb)]}: {caption}"
+        if id(eb) in names:
+            caption = with_name(caption, names[id(eb)])
         item = {"label": entry["label"], "caption": caption, "bbox": box}
         if "text" in entry:
             item["text"] = quoted(entry["text"])
         items.append(item)
+        captioned.add(id(eb))
         log(f"[Layout] ({len(items)}/{len(boxed)}) {entry['label']}: {caption[:60]}")
     if not items:
         log("[Layout] no box got a caption; no layout written.")
         return None
+    cast = [names[k] for k in names if k in captioned]
     try:
-        summary = parse_summary_reply(ask(image, summary_prompt(omit, folded), 512))
+        summary = parse_summary_reply(ask(image, summary_prompt(omit, folded, cast), 512))
     except LayoutError as e:
         log(f"[Layout] the summary pass failed: {e}")
         return None

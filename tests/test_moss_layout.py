@@ -168,11 +168,40 @@ def test_omit_characters_keeps_clothing_drops_physical_features():
     assert all(i["caption"].endswith("A close look at this part of the picture.") for i in chars)
     char_prompts = [p for p in _box_prompts(ask) if p.startswith("This is a close crop of one character")]
     assert len(char_prompts) == 2
-    for p in char_prompts:
-        assert "clothing" in p and "hair" in p.split("Do not", 1)[1] and "eye" in p
-    assert "Character 1, Character 2" in _summary_prompt(ask)
-    assert "expressions" in _summary_prompt(ask)
-    assert all("expression" in p for p in char_prompts)
+    assert '"Character 1"' in char_prompts[0] and '"Character 2"' in char_prompts[1]
+    summary = _summary_prompt(ask)
+    assert "Character 1, Character 2" in summary
+    assert "what they wear" in summary and "hair" not in summary.split("Do not", 1)[0]
+
+
+def test_looks_in_main_caption_actions_in_boxes():
+    """Appearance goes in the main caption only, actions in the box only, so the
+    generator isn't told the same character twice."""
+    ask = _FakeAsk('[{"label":"character","name":"Marge Simpson","bbox_2d":[100,0,500,1000]}]')
+    d = ml.make_layout(_image(), ask)
+    box = next(p for p in _box_prompts(ask) if "one character" in p)
+    assert '"Marge Simpson"' in box and "only what they are doing" in box
+    assert "clothing" in box.split("Do not", 1)[1] and "setting" in box.split("Do not", 1)[1]
+    summary = _summary_prompt(ask)
+    assert "Marge Simpson" in summary and "hair" in summary and "clothing" in summary
+    assert "what any character is doing" in summary and "arranged" not in summary
+    assert d["items"][0]["caption"].startswith("Marge Simpson: ")
+
+
+def test_with_name_keeps_a_caption_that_already_names():
+    assert ml.with_name("Marge Simpson walks across the street.", "Marge Simpson") \
+        == "Marge Simpson walks across the street."
+    assert ml.with_name("Walks across the street.", "Marge") == "Marge: Walks across the street."
+
+
+def test_shared_names_numbered_left_to_right():
+    ask = _FakeAsk('[{"label":"character","name":"woman","bbox_2d":[600,0,1000,1000]},'
+                   '{"label":"character","name":"woman","bbox_2d":[0,0,400,1000]},'
+                   '{"label":"character","name":"dog","bbox_2d":[420,500,580,1000]}]')
+    d = ml.make_layout(_image(), ask)
+    caps = [i["caption"].split(":")[0] for i in d["items"]]
+    assert caps == ["woman 1", "dog", "woman 2"]
+    assert "woman 1, dog, woman 2" in _summary_prompt(ask)
 
 
 def test_omit_text_drops_text_boxes():
@@ -203,7 +232,7 @@ def test_omit_color_lighting_background_in_prompts():
 def test_no_omit_prompts_unchanged():
     ask = _FakeAsk(_TWO_CHARS_AND_TEXT)
     ml.make_layout(_image(), ask)
-    assert _summary_prompt(ask) == ml.SUMMARY_PROMPT
+    assert _summary_prompt(ask) == ml.summary_prompt(characters=["left", "right"])
     assert all(rule not in p for p in _box_prompts(ask) for rule in ml._RULES.values())
 
 

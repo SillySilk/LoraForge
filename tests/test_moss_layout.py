@@ -127,6 +127,7 @@ class _FakeAsk:
 
     def __call__(self, image, prompt, max_tokens):
         self.prompts.append(prompt)
+        self.sizes = getattr(self, "sizes", []) + [image.size]
         if prompt.startswith("Find every"):
             return self.find_reply
         if prompt.startswith("Describe this whole picture"):
@@ -213,6 +214,17 @@ def test_every_character_described_in_main_caption_left_to_right():
     assert [p.split(",")[0] for p in _looks_prompts(ask)] == [
         "Here is left", "Here is right"]
     assert ml.validate_draft(d) == ""
+
+
+def test_small_crops_enlarged_for_the_model():
+    ask = _FakeAsk(_TWO_CHARS_AND_TEXT)
+    ml.make_layout(_image(), ask)
+    crops = [sz for p, sz in zip(ask.prompts, ask.sizes)
+             if not p.startswith(("Find every", "Describe this whole picture"))]
+    assert crops and all(min(sz) >= ml.CROP_MIN_SIDE for sz in crops)
+    from PIL import Image
+    big = Image.new("RGB", (900, 1200))
+    assert ml.readable(big) is big
 
 
 def test_with_name_keeps_a_caption_that_already_names():

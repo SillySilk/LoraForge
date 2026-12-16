@@ -13,6 +13,10 @@ import re
 MIN_SIDE = 1280   # the canvas's shorter side, in pixels (maintainer decision 2026-12-14)
 MIN_BOX_PX = 24          # a box narrower or shorter than this on the canvas is dropped
 MAX_ITEMS = 24
+# Quality over speed (maintainer decision 2026-12-16): small crops are enlarged so the
+# model can see faces and clothing, and replies get room to finish.
+CROP_MIN_SIDE = 768
+FIND_TOKENS, BOX_TOKENS, SUMMARY_TOKENS = 2048, 512, 1024
 LABELS = ("character", "object", "text")
 CANVASES = ("single", "multi_panel", "collage")
 ROOT_KEYS = ("width", "height", "bbox_coord_space", "bbox_format", "summary", "items")
@@ -485,6 +489,16 @@ def crop_rect(box, width: int, height: int, margin: float = 0.10) -> list:
             min(width, int(math.ceil(x2 + mx))), min(height, int(math.ceil(y2 + my)))]
 
 
+def readable(crop):
+    """The crop enlarged, aspect kept, so its shorter side is at least CROP_MIN_SIDE."""
+    from PIL import Image
+    w, h = crop.size
+    if min(w, h) >= CROP_MIN_SIDE:
+        return crop
+    k = CROP_MIN_SIDE / float(min(w, h))
+    return crop.resize((max(1, round(w * k)), max(1, round(h * k))), Image.LANCZOS)
+
+
 def make_layout(image, ask, omit=frozenset(), log=print):
     """The two passes: find and box things, then describe each box and the whole
     picture. `ask(image, prompt, max_tokens) -> str` is the describe model; `omit` holds
@@ -500,7 +514,7 @@ def make_layout(image, ask, omit=frozenset(), log=print):
     iw, ih = image.size
     width, height = canvas_size(iw, ih)
     try:
-        found = parse_find_reply(ask(image, FIND_PROMPT, 1024))
+        found = parse_find_reply(ask(image, FIND_PROMPT, FIND_TOKENS))
     except LayoutError as e:
         log(f"[Layout] the find pass failed: {e}")
         return None
@@ -535,15 +549,15 @@ def make_layout(image, ask, omit=frozenset(), log=print):
     for eb in boxed:
         entry, box = eb
         x1, y1, x2, y2 = crop_rect(box, width, height)
-        crop = image.crop((int(x1 * sx), int(y1 * sy),
+        crop = readable(image.crop((int(x1 * sx), int(y1 * sy),
                            max(int(x1 * sx) + 1, int(round(x2 * sx))),
-                           max(int(y1 * sy) + 1, int(round(y2 * sy)))))
+                           max(int(y1 * sy) + 1, int(round(y2 * sy))))))
         if entry["label"] == "text":
             prompt = text_box_prompt(entry["text"], omit)
         else:
             others = [n for k, n in names.items() if k != id(eb)]
             prompt = box_prompt(entry["label"], names.get(id(eb), entry["name"]), omit, others)
-        caption = clean_caption(ask(crop, prompt, 256))
+        caption = clean_caption(ask(crop, prompt, BOX_TOKENS))
         if entry["label"] == "text":
             caption = strip_words(caption, entry["text"])
         if not caption:
@@ -551,7 +565,8 @@ def make_layout(image, ask, omit=frozenset(), log=print):
             continue
         if id(eb) in names:
             caption = with_name(caption, names[id(eb)])
-            looks = clean_caption(ask(crop, character_looks_prompt(names[id(eb)], omit), 256))
+            looks = clean_caption(ask(crop, character_looks_prompt(names[id(eb)], omit),
+                                     BOX_TOKENS))
             if looks:
                 cast_looks.append(with_name(looks, names[id(eb)]))
             else:
@@ -567,7 +582,8 @@ def make_layout(image, ask, omit=frozenset(), log=print):
         return None
     cast = [names[k] for k in names if k in captioned]
     try:
-        summary = parse_summary_reply(ask(image, summary_prompt(omit, folded, cast), 512))
+        summary = parse_summary_reply(ask(image, summary_prompt(omit, folded, cast),
+                                              SUMMARY_TOKENS))
     except LayoutError as e:
         log(f"[Layout] the summary pass failed: {e}")
         return None

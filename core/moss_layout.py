@@ -190,7 +190,7 @@ def summary_prompt(omit=frozenset(), mention=(), characters=()) -> str:
     if "color" not in omit:
         parts.append("colours")
     covering = ", ".join(parts[:-1]) + ", and " + parts[-1]
-    meta = "" if "style" in omit else (', "meta": two to four words for the medium, art '
+    meta = "" if "style" in omit else (', "meta": a list of two to four words for the medium, art '
                                          'style and genre (for example bright comic, oil '
                                          'painting, anime)')
     also = (" Mention these in the caption too: " + ", ".join(mention) + ".") if mention else ""
@@ -376,7 +376,12 @@ def parse_summary_reply(text: str) -> dict:
     caption = str(data.get("caption") or "").strip()
     if not caption:
         raise LayoutError("the summary reply has no caption")
-    meta = [str(m).strip() for m in (data.get("meta") or []) if str(m).strip()]
+    raw = data.get("meta") or []
+    if isinstance(raw, str):          # "bright comic, anime": a string, not a list
+        raw = re.split(r"[,;\n]", raw)
+    elif not isinstance(raw, list):
+        raw = [raw]
+    meta = [str(m).strip() for m in raw if str(m).strip()]
     canvas = data.get("canvas") if data.get("canvas") in CANVASES else "single"
     return {"caption": caption, "meta": meta, "canvas": canvas}
 

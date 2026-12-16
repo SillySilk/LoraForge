@@ -254,7 +254,7 @@ def test_medium_goes_in_meta_not_captions():
     summary = _summary_prompt(ask)
     assert "medium" not in summary.split('"meta"')[0]
     assert 'must not mention the medium or art style' in summary
-    assert '"meta": two to four words for the medium' in summary
+    assert '"meta": a list of two to four words for the medium' in summary
     assert all(ml._RULES["style"] in p for p in _box_prompts(ask))
     assert d["summary"]["meta"] == ["watercolor"]
 
@@ -354,3 +354,10 @@ def test_parse_find_reply_bracket_in_preface():
 def test_parse_find_reply_json_lines():
     reply = _BOX + "\n" + _BOX.replace('"g"', '"h"')
     assert [i["name"] for i in ml.parse_find_reply(reply)] == ["g", "h"]
+
+
+def test_meta_given_as_one_string_splits_into_words_not_letters():
+    reply = '{"caption": "A street.", "meta": "bright comic, anime", "canvas": "single"}'
+    assert ml.parse_summary_reply(reply)["meta"] == ["bright comic", "anime"]
+    reply = '{"caption": "A street.", "meta": "watercolor", "canvas": "single"}'
+    assert ml.parse_summary_reply(reply)["meta"] == ["watercolor"]

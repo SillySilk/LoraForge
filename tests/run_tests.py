@@ -10,6 +10,9 @@ import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import conftest  # noqa: E402  same throwaway QSettings as under pytest
+conftest.pytest_configure(None)
 
 import test_config_generator as m1
 import test_dataset_manager as m2

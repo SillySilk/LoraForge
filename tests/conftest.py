@@ -8,7 +8,35 @@ Setup tab's font mode) re-polishes EVERY live widget in that pile, and doing so
 intermittently died with a Windows access violation. Krea Forge diagnosed this
 (~1 run in 8) and fixed it in its own runner; this brings the same teardown to pytest.
 """
+import tempfile
+
 import pytest
+
+
+def pytest_configure(config):
+    """Point every QSettings the suite makes at a throwaway INI folder. QSettings(org,
+    app) on Windows is the registry, so tests that loaded an image from tmp_path wrote
+    over the maintainer's real remembered folders (the Caption tab's Browse then opened
+    a deleted pytest folder). Runs before any test module imports the app.
+    QSettings(org, app) ignores setDefaultFormat and always uses the registry, so the
+    class itself is swapped for one that sends that form to INI files."""
+    import PySide6.QtCore as qc
+    real = qc.QSettings
+    if getattr(real, "_lf_test_isolated", False):
+        return
+    real.setPath(real.IniFormat, real.UserScope, tempfile.mkdtemp(prefix="lf_test_settings_"))
+
+    class IsolatedSettings(real):
+        _lf_test_isolated = True
+
+        def __init__(self, *args, **kwargs):
+            if args and all(isinstance(a, str) for a in args[:2]) and len(args) <= 2:
+                args = (real.IniFormat, real.UserScope) + tuple(args)
+            elif not args and not kwargs:
+                args = (real.IniFormat, real.UserScope, "LoRA Forge tests")
+            super().__init__(*args, **kwargs)
+
+    qc.QSettings = IsolatedSettings
 
 
 def _destroy_leaked_widgets():

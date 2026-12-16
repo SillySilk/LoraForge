@@ -69,13 +69,22 @@ def _rules(omit, keys=OMIT_KEYS) -> str:
 # Who a character is and how they look go in the main caption; their box says only
 # what they are doing (maintainer decision 2026-12-16). Saying both in both places
 # makes the generator draw the character twice.
-def character_box_prompt(name: str, omit=frozenset()) -> str:
+# Adult pictures are captioned as they are (maintainer decision 2026-12-16): models,
+# uncensored ones too, soften or skip nudity and sex unless told not to.
+FRANK = (" Describe nudity, anatomy and sexual acts plainly and accurately, in direct "
+         "words; never skip, hide or soften them.")
+
+
+def character_box_prompt(name: str, omit=frozenset(), others=()) -> str:
+    with_whom = ("" if not others else
+                 " The others in the picture are " + ", ".join(others) + "; when they are "
+                 "doing something with one of them, name who.")
     return (f'This is a close crop of one character ({name}) from a larger picture. In one '
             f'or two sentences starting with "{name}", say only what they are doing: their '
             f'pose, action and expression, and anything they hold or carry. Do not describe '
             f'how they look or what they wear (no hair, skin, eyes, face, build, age or '
             f'clothing) and do not describe the setting; the main caption covers those.'
-            + _box_rules(omit))
+            + with_whom + FRANK + _box_rules(omit))
 
 
 def with_name(caption: str, name: str) -> str:
@@ -107,13 +116,13 @@ def character_names(boxed: list, omit=frozenset()) -> dict:
     return out
 
 
-def box_prompt(label: str, name: str, omit=frozenset()) -> str:
+def box_prompt(label: str, name: str, omit=frozenset(), others=()) -> str:
     if label == "character":
-        return character_box_prompt(name, omit)
+        return character_box_prompt(name, omit, others)
     looks = "its appearance and pose" if "color" in omit else "its appearance, colours and pose"
     return (f"This is a close crop of one {label} ({name}) from a larger picture. Describe it "
             f"in one to three sentences: what it is, {looks} or position. Plain prose, no "
-            f"lists." + _box_rules(omit))
+            f"lists." + FRANK + _box_rules(omit))
 
 
 def text_box_prompt(text: str, omit=frozenset()) -> str:
@@ -196,8 +205,8 @@ def summary_prompt(omit=frozenset(), mention=(), characters=()) -> str:
     also = (" Mention these in the caption too: " + ", ".join(mention) + ".") if mention else ""
     who = ""
     if characters:
-        looks = ("what they wear" if "characters" in omit
-                 else "their build, skin, hair, face and clothing")
+        looks = ("what they wear, or how undressed they are" if "characters" in omit
+                 else "their build, skin, hair, face and clothing, or how undressed they are")
         who = (" Describe how each character looks (" + looks + "), calling them exactly: "
                + ", ".join(characters) + ". Do not say what any character is doing, their "
                "pose or expression, or where they are in the picture; each has its own box "
@@ -207,7 +216,8 @@ def summary_prompt(omit=frozenset(), mention=(), characters=()) -> str:
                 'painting, photo or 3D render); those words go only in "meta".')
     return ('Describe this whole picture for an image generator. Reply with JSON only: '
             '{"caption": one paragraph covering ' + covering + meta +
-            ', "canvas": "single" | "multi_panel" | "collage"}.' + who + also + _rules(omit))
+            ', "canvas": "single" | "multi_panel" | "collage"}.' + who + also + FRANK
+            + _rules(omit))
 
 
 def _area(b) -> float:
@@ -520,7 +530,8 @@ def make_layout(image, ask, omit=frozenset(), log=print):
         if entry["label"] == "text":
             prompt = text_box_prompt(entry["text"], omit)
         else:
-            prompt = box_prompt(entry["label"], names.get(id(eb), entry["name"]), omit)
+            others = [n for k, n in names.items() if k != id(eb)]
+            prompt = box_prompt(entry["label"], names.get(id(eb), entry["name"]), omit, others)
         caption = clean_caption(ask(crop, prompt, 256))
         if entry["label"] == "text":
             caption = strip_words(caption, entry["text"])

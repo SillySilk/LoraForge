@@ -361,3 +361,17 @@ def test_meta_given_as_one_string_splits_into_words_not_letters():
     assert ml.parse_summary_reply(reply)["meta"] == ["bright comic", "anime"]
     reply = '{"caption": "A street.", "meta": "watercolor", "canvas": "single"}'
     assert ml.parse_summary_reply(reply)["meta"] == ["watercolor"]
+
+
+def test_adult_content_asked_for_plainly():
+    ask = _FakeAsk('[{"label":"character","name":"Woman1","bbox_2d":[0,0,500,1000]},'
+                   '{"label":"character","name":"Man1","bbox_2d":[500,0,1000,1000]},'
+                   '{"label":"object","name":"bed","bbox_2d":[0,600,1000,1000]}]')
+    ml.make_layout(_image(), ask)
+    summary = _summary_prompt(ask)
+    assert ml.FRANK in summary and "how undressed they are" in summary
+    boxes = [p for p in _box_prompts(ask)]
+    assert all(ml.FRANK in p for p in boxes)
+    woman = next(p for p in boxes if '"Woman1"' in p)
+    assert "The others in the picture are Man1" in woman
+    assert "The others in the picture are" not in next(p for p in boxes if "one object" in p)

@@ -17,6 +17,9 @@ MAX_ITEMS = 24
 # model can see faces and clothing, and replies get room to finish.
 CROP_MIN_SIDE = 768
 FIND_TOKENS, BOX_TOKENS, SUMMARY_TOKENS = 2048, 512, 1024
+# Thinking before placing boxes is a switch the maintainer is trying out (2026-12-16);
+# the hidden reasoning needs far more room than the answer itself.
+THINK_FIND_TOKENS = 8192
 LABELS = ("character", "object", "text")
 CANVASES = ("single", "multi_panel", "collage")
 ROOT_KEYS = ("width", "height", "bbox_coord_space", "bbox_format", "summary", "items")
@@ -499,10 +502,11 @@ def readable(crop):
     return crop.resize((max(1, round(w * k)), max(1, round(h * k))), Image.LANCZOS)
 
 
-def make_layout(image, ask, omit=frozenset(), log=print):
+def make_layout(image, ask, omit=frozenset(), log=print, think_find=False):
     """The two passes: find and box things, then describe each box and the whole
     picture. `ask(image, prompt, max_tokens) -> str` is the describe model; `omit` holds
-    OMIT_KEYS to leave out. Returns a valid draft, or None with the reason logged;
+    OMIT_KEYS to leave out. With `think_find` the find pass is asked as
+    `ask(image, prompt, max_tokens, think=True)` so the model reasons first. Returns a valid draft, or None with the reason logged;
     boxes are never made up."""
     from core.caption_clean import clean_caption
 
@@ -514,9 +518,16 @@ def make_layout(image, ask, omit=frozenset(), log=print):
     iw, ih = image.size
     width, height = canvas_size(iw, ih)
     try:
-        found = parse_find_reply(ask(image, FIND_PROMPT, FIND_TOKENS))
+        if think_find:
+            log("[Layout] thinking before finding boxes (this can take several minutes)…")
+            found = parse_find_reply(ask(image, FIND_PROMPT, THINK_FIND_TOKENS, think=True))
+        else:
+            found = parse_find_reply(ask(image, FIND_PROMPT, FIND_TOKENS))
     except LayoutError as e:
         log(f"[Layout] the find pass failed: {e}")
+        if think_find:
+            log("[Layout] thinking may have run out of time or room before it answered; "
+                "try again with Think off.")
         return None
     if "text" in omit:
         found = [e for e in found if e["label"] != "text"]

@@ -49,6 +49,8 @@ _OMIT_LABELS = [("style", "Style"), ("color", "Color"), ("lighting", "Lighting")
                 ("characters", "Physical features")]
 _KEY_DIR = "caption_tab/last_dir"
 _KEY_STYLE = "caption_tab/style"
+# Saved, unlike Leave out: it is a way of working being tried out, not a per-picture choice.
+_KEY_THINK = "caption_tab/think_find"
 
 
 def is_image(path: str) -> bool:
@@ -297,6 +299,14 @@ class CaptionTab(QWidget):
             self._omit_boxes[key] = box
             omit_layout.addWidget(box)
         omit_layout.addStretch()
+        self._think_find = QCheckBox("Think while finding boxes")
+        self._think_find.setToolTip("The model reasons before it places the boxes. May place "
+                                    "them better; can take several minutes longer.")
+        self._think_find.setChecked(QSettings(SETTINGS_ORG, SETTINGS_APP).value(
+            _KEY_THINK, False, type=bool))
+        self._think_find.toggled.connect(
+            lambda on: QSettings(SETTINGS_ORG, SETTINGS_APP).setValue(_KEY_THINK, on))
+        omit_layout.addWidget(self._think_find)
         right.addWidget(self._omit_row)
 
         run_row = QHBoxLayout()
@@ -449,7 +459,8 @@ class CaptionTab(QWidget):
         self._status.setText("Making the layout… (the first run loads the model)")
         self._layout.start(self._sdscripts_path, staged, self._layout_out,
                            model_id=describe_id, cache_dir=describe_cache or "",
-                           omit={k for k, b in self._omit_boxes.items() if b.isChecked()})
+                           omit={k for k, b in self._omit_boxes.items() if b.isChecked()},
+                           think_find=self._think_find.isChecked())
         self._refresh_buttons()
 
     def _stop(self):

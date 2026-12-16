@@ -32,3 +32,8 @@ def test_build_layout_args_gguf_flags():
     assert "--cache_dir=C:/hf" in plain and "--omit=color,text" in plain
     assert not any(a.startswith("--name") for a in plain)
     assert not any(a.startswith("--gguf") for a in plain)
+
+
+def test_build_layout_args_think_find():
+    assert "--think_find" in mp.build_layout_args("s.py", "a.png", "o.json", think_find=True)
+    assert "--think_find" not in mp.build_layout_args("s.py", "a.png", "o.json")

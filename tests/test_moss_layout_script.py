@@ -20,3 +20,8 @@ def test_gguf_request_body():
     parts = body["messages"][-1]["content"]
     assert [p["type"] for p in parts] == ["image_url", "text"]
     assert parts[0]["image_url"]["url"] == "data:x" and parts[1]["text"] == "p"
+
+
+def test_gguf_request_body_can_think():
+    body = _backend().gguf_request_body("p", "data:x", 8192, think=True)
+    assert body["chat_template_kwargs"] == {"enable_thinking": True}

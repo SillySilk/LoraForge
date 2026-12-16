@@ -7,6 +7,7 @@ rather than changing it. Helpers are imported from it so the two can't drift.
 """
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 import time
@@ -28,7 +29,7 @@ class BackendError(Exception):
     """The model could not be loaded or stopped answering; the message says why."""
 
 
-def gguf_request_body(prompt: str, data_url: str, max_tokens: int) -> dict:
+def gguf_request_body(prompt: str, data_url: str, max_tokens: int, think: bool = False) -> dict:
     return {
         "messages": [
             {"role": "system", "content": SYSTEM},
@@ -39,8 +40,9 @@ def gguf_request_body(prompt: str, data_url: str, max_tokens: int) -> dict:
         "max_tokens": max_tokens,
         "temperature": 0.2,
         "top_p": 0.9,
-        # Qwen3.5 is a thinking model; hidden reasoning would eat the token budget.
-        "chat_template_kwargs": {"enable_thinking": False},
+        # Qwen3.5 is a thinking model; reasoning is off unless asked for, since it eats
+        # the token budget (the find pass may ask, with a budget sized for it).
+        "chat_template_kwargs": {"enable_thinking": bool(think)},
     }
 
 
@@ -72,7 +74,7 @@ class GgufBackend:
         self.max_time = max_time
         port = jc._free_port()
         cmd = [str(server), "-m", gguf_model, "--mmproj", gguf_mmproj, "-ngl", "99",
-               "-c", "8192", "-np", "1", "--host", "127.0.0.1", "--port", str(port),
+               "-c", "16384", "-np", "1", "--host", "127.0.0.1", "--port", str(port),
                "--no-webui"]
         log(f"[Layout] Loading {Path(gguf_model).name} with llama.cpp…")
         flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
@@ -101,8 +103,8 @@ class GgufBackend:
             time.sleep(1)
         log("[Layout] Model ready on llama.cpp.")
 
-    def ask(self, image, prompt: str, max_tokens: int) -> str:
-        body = gguf_request_body(prompt, _data_url(image), max_tokens)
+    def ask(self, image, prompt: str, max_tokens: int, think: bool = False) -> str:
+        body = gguf_request_body(prompt, _data_url(image), max_tokens, think)
         req = urllib.request.Request(
             self.base + "/v1/chat/completions", data=json.dumps(body).encode("utf-8"),
             headers={"Content-Type": "application/json"})
@@ -153,13 +155,13 @@ class TransformersBackend:
         self.model = model
         log(f"[Layout] Model ready on {self.device}.")
 
-    def ask(self, image, prompt: str, max_tokens: int) -> str:
+    def ask(self, image, prompt: str, max_tokens: int, think: bool = False) -> str:
         torch = self.torch
         convo = [{"role": "system", "content": SYSTEM},
                  {"role": "user", "content": [{"type": "image"}, {"type": "text", "text": prompt}]}]
         text = self.processor.apply_chat_template(convo, tokenize=False,
                                                   add_generation_prompt=True,
-                                                  enable_thinking=False)
+                                                  enable_thinking=bool(think))
         inputs = self.processor(text=[text], images=[image.convert("RGB")],
                                 return_tensors="pt").to(self.device)
         if "pixel_values" in inputs:
@@ -168,6 +170,12 @@ class TransformersBackend:
             ids = self.model.generate(**inputs, max_new_tokens=max_tokens, do_sample=False,
                                       max_time=self.max_time)[0]
         ids = ids[inputs["input_ids"].shape[1]:]
+        if think:   # keep the think tags so the reasoning can be cut off the answer
+            text = self.processor.tokenizer.decode(ids, skip_special_tokens=False,
+                                                   clean_up_tokenization_spaces=False)
+            if "</think>" in text:
+                text = text.rsplit("</think>", 1)[1]
+            return re.sub(r"<\|[^|>]*\|>", "", text).strip()
         return self.processor.tokenizer.decode(ids, skip_special_tokens=True,
                                                clean_up_tokenization_spaces=False).strip()
 

@@ -227,6 +227,28 @@ def test_small_crops_enlarged_for_the_model():
     assert ml.readable(big) is big
 
 
+def test_think_find_asks_only_the_find_pass_to_think():
+    calls = []
+
+    class Thinking(_FakeAsk):
+        def __call__(self, image, prompt, max_tokens, think=False):
+            calls.append((prompt.split(" ")[0], max_tokens, think))
+            reply = super().__call__(image, prompt, max_tokens)
+            return "<think>[1, 2, 3] {\"x\": 1}</think>" + reply if think else reply
+
+    d = ml.make_layout(_image(), Thinking(_TWO_CHARS_AND_TEXT), think_find=True)
+    assert ml.validate_draft(d) == "" and len(d["items"]) == 3
+    assert calls[0] == ("Find", ml.THINK_FIND_TOKENS, True)
+    assert not any(think for _, _, think in calls[1:])
+
+
+def test_think_find_failure_says_what_to_try():
+    lines = []
+    ask = lambda image, prompt, max_tokens, think=False: "<think>the boxes are at [1, 2"
+    assert ml.make_layout(_image(), ask, log=lines.append, think_find=True) is None
+    assert any("try again with Think off" in line for line in lines)
+
+
 def test_with_name_keeps_a_caption_that_already_names():
     assert ml.with_name("Marge Simpson walks across the street.", "Marge Simpson") \
         == "Marge Simpson walks across the street."

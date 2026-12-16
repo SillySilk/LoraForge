@@ -56,6 +56,12 @@ _RULES = {
 _BOX_RULES = ("style", "color", "lighting", "text")
 
 
+def _box_rules(omit) -> str:
+    # The medium and art style are the summary's meta words only (maintainer decision
+    # 2026-12-16), so no box ever mentions them.
+    return _rules(set(omit) | {"style"}, _BOX_RULES)
+
+
 def _rules(omit, keys=OMIT_KEYS) -> str:
     return "".join(" " + _RULES[k] for k in keys if k in omit)
 
@@ -69,7 +75,7 @@ def character_box_prompt(name: str, omit=frozenset()) -> str:
             f'pose, action and expression, and anything they hold or carry. Do not describe '
             f'how they look or what they wear (no hair, skin, eyes, face, build, age or '
             f'clothing) and do not describe the setting; the main caption covers those.'
-            + _rules(omit, _BOX_RULES))
+            + _box_rules(omit))
 
 
 def with_name(caption: str, name: str) -> str:
@@ -107,7 +113,7 @@ def box_prompt(label: str, name: str, omit=frozenset()) -> str:
     looks = "its appearance and pose" if "color" in omit else "its appearance, colours and pose"
     return (f"This is a close crop of one {label} ({name}) from a larger picture. Describe it "
             f"in one to three sentences: what it is, {looks} or position. Plain prose, no "
-            f"lists." + _rules(omit, _BOX_RULES))
+            f"lists." + _box_rules(omit))
 
 
 def text_box_prompt(text: str, omit=frozenset()) -> str:
@@ -115,7 +121,7 @@ def text_box_prompt(text: str, omit=frozenset()) -> str:
     looks = "font or lettering style, size" if "color" in omit else "font or lettering style, size, colour"
     return (f'This crop shows the words {quoted(text)}. Describe only how the lettering looks, '
             f'in one sentence: {looks} and what it is written on. Do not quote or repeat '
-            f'the words themselves.' + _rules(omit, _BOX_RULES))
+            f'the words themselves.' + _box_rules(omit))
 
 
 def unquoted(text: str) -> str:
@@ -178,15 +184,15 @@ def merge_text(boxed: list) -> list:
 
 def summary_prompt(omit=frozenset(), mention=(), characters=()) -> str:
     parts = []
-    if "style" not in omit:
-        parts.append("the medium and art style")
     parts.append("overall theme" if "background" in omit else "overall theme and setting")
     if "lighting" not in omit:
         parts.append("lighting")
     if "color" not in omit:
         parts.append("colours")
     covering = ", ".join(parts[:-1]) + ", and " + parts[-1]
-    meta = "" if "style" in omit else ', "meta": two to four medium or genre words'
+    meta = "" if "style" in omit else (', "meta": two to four words for the medium, art '
+                                         'style and genre (for example bright comic, oil '
+                                         'painting, anime)')
     also = (" Mention these in the caption too: " + ", ".join(mention) + ".") if mention else ""
     who = ""
     if characters:
@@ -196,6 +202,9 @@ def summary_prompt(omit=frozenset(), mention=(), characters=()) -> str:
                + ", ".join(characters) + ". Do not say what any character is doing, their "
                "pose or expression, or where they are in the picture; each has its own box "
                "for that.")
+    if "style" not in omit:
+        who += (' The caption must not mention the medium or art style (for example comic, '
+                'painting, photo or 3D render); those words go only in "meta".')
     return ('Describe this whole picture for an image generator. Reply with JSON only: '
             '{"caption": one paragraph covering ' + covering + meta +
             ', "canvas": "single" | "multi_panel" | "collage"}.' + who + also + _rules(omit))

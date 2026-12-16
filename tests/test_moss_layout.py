@@ -244,7 +244,19 @@ def test_no_omit_prompts_unchanged():
     ask = _FakeAsk(_TWO_CHARS_AND_TEXT)
     ml.make_layout(_image(), ask)
     assert _summary_prompt(ask) == ml.summary_prompt(characters=["left", "right"])
-    assert all(rule not in p for p in _box_prompts(ask) for rule in ml._RULES.values())
+    assert all(rule not in p for p in _box_prompts(ask)
+               for k, rule in ml._RULES.items() if k != "style")
+
+
+def test_medium_goes_in_meta_not_captions():
+    ask = _FakeAsk(_TWO_CHARS_AND_TEXT)
+    d = ml.make_layout(_image(), ask)
+    summary = _summary_prompt(ask)
+    assert "medium" not in summary.split('"meta"')[0]
+    assert 'must not mention the medium or art style' in summary
+    assert '"meta": two to four words for the medium' in summary
+    assert all(ml._RULES["style"] in p for p in _box_prompts(ask))
+    assert d["summary"]["meta"] == ["watercolor"]
 
 
 def test_small_held_and_extra_objects_fold_into_captions():

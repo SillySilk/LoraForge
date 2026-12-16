@@ -131,6 +131,8 @@ class _FakeAsk:
             return self.find_reply
         if prompt.startswith("Describe this whole picture"):
             return '{"caption": "A cosy watercolor kitchen.", "meta": ["watercolor"], "canvas": "single"}'
+        if prompt.startswith("Here is "):
+            return "Tall, in a green apron."
         return "A close look at this part of the picture."
 
 
@@ -148,6 +150,10 @@ def test_make_layout_with_fake_ask():
 def _box_prompts(ask):
     return [p for p in ask.prompts
             if not p.startswith(("Find every", "Describe this whole picture"))]
+
+
+def _looks_prompts(ask):
+    return [p for p in ask.prompts if p.startswith("Here is ")]
 
 
 def _summary_prompt(ask):
@@ -171,7 +177,11 @@ def test_omit_characters_keeps_clothing_drops_physical_features():
     assert '"Character 1"' in char_prompts[0] and '"Character 2"' in char_prompts[1]
     summary = _summary_prompt(ask)
     assert "Character 1, Character 2" in summary
-    assert "what they wear" in summary and "hair" not in summary.split("Do not", 1)[0]
+    looks = _looks_prompts(ask)
+    assert len(looks) == 2 and all("only what they wear" in p for p in looks)
+    assert all("hair" not in p.split("do not describe their physical", 1)[0] for p in looks)
+    assert d["summary"]["caption"].splitlines()[1:] == [
+        "Character 1: Tall, in a green apron.", "Character 2: Tall, in a green apron."]
 
 
 def test_looks_in_main_caption_actions_in_boxes():
@@ -183,9 +193,26 @@ def test_looks_in_main_caption_actions_in_boxes():
     assert '"Marge Simpson"' in box and "only what they are doing" in box
     assert "clothing" in box.split("Do not", 1)[1] and "setting" in box.split("Do not", 1)[1]
     summary = _summary_prompt(ask)
-    assert "Marge Simpson" in summary and "hair" in summary and "clothing" in summary
-    assert "what any character is doing" in summary and "arranged" not in summary
+    assert "Marge Simpson" in summary and "described separately" in summary
+    assert "how any character looks" in summary and "what they are" in summary
+    looks = _looks_prompts(ask)
+    assert len(looks) == 1 and '"Marge Simpson"' in looks[0]
+    assert "hair" in looks[0] and "clothing" in looks[0]
+    assert "Do not say what they are doing" in looks[0]
     assert d["items"][0]["caption"].startswith("Marge Simpson: ")
+    assert d["summary"]["caption"] == ("A cosy watercolor kitchen.\n"
+                                       "Marge Simpson: Tall, in a green apron.")
+
+
+def test_every_character_described_in_main_caption_left_to_right():
+    ask = _FakeAsk(_TWO_CHARS_AND_TEXT)
+    d = ml.make_layout(_image(), ask)
+    lines = d["summary"]["caption"].splitlines()
+    assert lines == ["A cosy watercolor kitchen.",
+                     "left: Tall, in a green apron.", "right: Tall, in a green apron."]
+    assert [p.split(",")[0] for p in _looks_prompts(ask)] == [
+        "Here is left", "Here is right"]
+    assert ml.validate_draft(d) == ""
 
 
 def test_with_name_keeps_a_caption_that_already_names():
@@ -369,7 +396,8 @@ def test_adult_content_asked_for_plainly():
                    '{"label":"object","name":"bed","bbox_2d":[0,600,1000,1000]}]')
     ml.make_layout(_image(), ask)
     summary = _summary_prompt(ask)
-    assert ml.FRANK in summary and "how undressed they are" in summary
+    assert ml.FRANK in summary
+    assert all("how undressed they are" in p and ml.FRANK in p for p in _looks_prompts(ask))
     boxes = [p for p in _box_prompts(ask)]
     assert all(ml.FRANK in p for p in boxes)
     woman = next(p for p in boxes if '"Woman1"' in p)

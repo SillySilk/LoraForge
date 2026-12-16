@@ -66,9 +66,9 @@ def _rules(omit, keys=OMIT_KEYS) -> str:
     return "".join(" " + _RULES[k] for k in keys if k in omit)
 
 
-# Who a character is and how they look go in the main caption; their box says only
-# what they are doing (maintainer decision 2026-12-16). Saying both in both places
-# makes the generator draw the character twice.
+# Who a character is and how they look go in the main caption, one line each, as
+# "Name: looks"; their box says only what they are doing (maintainer decision
+# 2026-12-16). Saying both in both places makes the generator draw them twice.
 # Adult pictures are captioned as they are (maintainer decision 2026-12-16): models,
 # uncensored ones too, soften or skip nudity and sex unless told not to.
 FRANK = (" Describe nudity, anatomy and sexual acts plainly and accurately, in direct "
@@ -85,6 +85,20 @@ def character_box_prompt(name: str, omit=frozenset(), others=()) -> str:
             f'how they look or what they wear (no hair, skin, eyes, face, build, age or '
             f'clothing) and do not describe the setting; the main caption covers those.'
             + with_whom + FRANK + _box_rules(omit))
+
+
+def character_looks_prompt(name: str, omit=frozenset()) -> str:
+    """How one character looks, from their own crop, for their line in the main caption
+    (maintainer decision 2026-12-16): every boxed character is described there by name,
+    so boxes can be moved and re-posed and the main caption still says who is who."""
+    looks = ("only what they wear, or how undressed they are; do not describe their physical "
+             "features (hair, skin, eyes, face, build or age)" if "characters" in omit
+             else "their build, skin, hair, face and clothing, or how undressed they are")
+    return (f'Here is {name}, cropped from a larger picture. In one or two sentences starting '
+            f'with "{name}", describe how {name} looks: {looks}. Do not say what they are '
+            f'doing, their pose or expression, or where they are, and do not describe the '
+            f'setting. If anyone else is partly in the crop, describe only {name}.'
+            + FRANK + _box_rules(omit))
 
 
 def with_name(caption: str, name: str) -> str:
@@ -205,12 +219,9 @@ def summary_prompt(omit=frozenset(), mention=(), characters=()) -> str:
     also = (" Mention these in the caption too: " + ", ".join(mention) + ".") if mention else ""
     who = ""
     if characters:
-        looks = ("what they wear, or how undressed they are" if "characters" in omit
-                 else "their build, skin, hair, face and clothing, or how undressed they are")
-        who = (" Describe how each character looks (" + looks + "), calling them exactly: "
-               + ", ".join(characters) + ". Do not say what any character is doing, their "
-               "pose or expression, or where they are in the picture; each has its own box "
-               "for that.")
+        who = (" The characters (" + ", ".join(characters) + ") are described separately: "
+               "do not describe how any character looks or what they wear, what they are "
+               "doing, their pose or expression, or where they are in the picture.")
     if "style" not in omit:
         who += (' The caption must not mention the medium or art style (for example comic, '
                 'painting, photo or 3D render); those words go only in "meta".')
@@ -520,7 +531,7 @@ def make_layout(image, ask, omit=frozenset(), log=print):
     boxed.sort(key=lambda eb: order.get(id(eb), -1))
 
     sx, sy = iw / width, ih / height
-    items, captioned = [], set()
+    items, captioned, cast_looks = [], set(), []
     for eb in boxed:
         entry, box = eb
         x1, y1, x2, y2 = crop_rect(box, width, height)
@@ -540,6 +551,11 @@ def make_layout(image, ask, omit=frozenset(), log=print):
             continue
         if id(eb) in names:
             caption = with_name(caption, names[id(eb)])
+            looks = clean_caption(ask(crop, character_looks_prompt(names[id(eb)], omit), 256))
+            if looks:
+                cast_looks.append(with_name(looks, names[id(eb)]))
+            else:
+                log(f"[Layout] no description of how {names[id(eb)]} looks.")
         item = {"label": entry["label"], "caption": caption, "bbox": box}
         if "text" in entry:
             item["text"] = quoted(entry["text"])
@@ -555,6 +571,8 @@ def make_layout(image, ask, omit=frozenset(), log=print):
     except LayoutError as e:
         log(f"[Layout] the summary pass failed: {e}")
         return None
+    if cast_looks:   # one line per character, as the extension's Characters list writes them
+        summary["caption"] = "\n".join([summary["caption"]] + cast_looks)
     if not summary["meta"] or "style" in omit:
         del summary["meta"]
     draft = build_draft(width, height, summary, items)

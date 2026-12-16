@@ -200,8 +200,19 @@ def test_shared_names_numbered_left_to_right():
                    '{"label":"character","name":"dog","bbox_2d":[420,500,580,1000]}]')
     d = ml.make_layout(_image(), ask)
     caps = [i["caption"].split(":")[0] for i in d["items"]]
-    assert caps == ["woman 1", "dog", "woman 2"]
-    assert "woman 1, dog, woman 2" in _summary_prompt(ask)
+    assert caps == ["woman1", "dog", "woman2"]
+    assert "woman1, dog, woman2" in _summary_prompt(ask)
+    assert "Woman1, Woman2" in ask.prompts[0] and "never a description" in ask.prompts[0]
+
+
+def test_plain_numbered_names_kept_or_renumbered():
+    def names(*pairs):
+        boxed = [({"label": "character", "name": n}, [x, 0, x + 10, 10]) for n, x in pairs]
+        return list(ml.character_names(boxed).values())
+    assert names(("Woman1", 0), ("Woman2", 50)) == ["Woman1", "Woman2"]
+    assert names(("Woman2", 0), ("Woman1", 50)) == ["Woman2", "Woman1"]   # model's own, unique
+    assert names(("Woman1", 0), ("Woman1", 50)) == ["Woman1", "Woman2"]
+    assert names(("Marge Simpson", 0), ("Man1", 50)) == ["Marge Simpson", "Man1"]
 
 
 def test_omit_text_drops_text_boxes():

@@ -33,8 +33,9 @@ FIND_PROMPT = (
     'Text that sits close together (the lines of one sign, a title block, one speech '
     'bubble) is one text item with one box around all of it. '
     'Reply with JSON only: a list of {"label": "character" | "object" | "text", '
-    '"name": the character\'s own name if you recognise them, otherwise a short label '
-    'that tells them apart (for example "man in a suit"), "bbox_2d": [x1, y1, x2, y2], "text": exact words (text items '
+    '"name": the character\'s own name if you recognise them, otherwise one plain word '
+    'for what they are plus a number, such as Woman1, Woman2, Man1 or Dog1, never a '
+    'description of how they look, "bbox_2d": [x1, y1, x2, y2], "text": exact words (text items '
     'only)}. Coordinates are 0 to 1000 relative to the full image, from the top-left. '
     'Copy visible text exactly, keeping its case. Skip the background itself.')
 # What the Caption tab's "Leave out" boxes can drop (maintainer decision 2026-12-13):
@@ -79,19 +80,23 @@ def with_name(caption: str, name: str) -> str:
 def character_names(boxed: list, omit=frozenset()) -> dict:
     """id(entry-box pair) -> the name a character goes by in both the main caption and
     their box: Character 1, 2... left to right with "characters" left out, else the find
-    pass's name, numbered left to right where two share one."""
+    pass's name (its own, or a plain one like Woman1). Where two share a name, or the
+    same plain word with different numbers, they are renumbered left to right."""
     chars = sorted((eb for eb in boxed if eb[0]["label"] == "character"),
                    key=lambda eb: eb[1][0] + eb[1][2])
     if "characters" in omit:
         return {id(eb): f"Character {n}" for n, eb in enumerate(chars, 1)}
+    base = lambda eb: re.sub(r"\s*\d+$", "", eb[0]["name"].strip()) or "Character"
+    names = [eb[0]["name"].strip() for eb in chars]
     counts, seen, out = {}, {}, {}
     for eb in chars:
-        counts[eb[0]["name"].lower()] = counts.get(eb[0]["name"].lower(), 0) + 1
+        counts[base(eb).lower()] = counts.get(base(eb).lower(), 0) + 1
+    clash = len(set(n.lower() for n in names)) < len(names)
     for eb in chars:
-        name = eb[0]["name"]
-        if counts[name.lower()] > 1:
-            seen[name.lower()] = seen.get(name.lower(), 0) + 1
-            name = f"{name} {seen[name.lower()]}"
+        name, key = eb[0]["name"].strip(), base(eb).lower()
+        if counts[key] > 1 and (clash or name.lower() == key):
+            seen[key] = seen.get(key, 0) + 1
+            name = f"{base(eb)}{seen[key]}"
         out[id(eb)] = name
     return out
 

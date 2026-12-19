@@ -31,7 +31,7 @@ def main() -> int:
     p.add_argument("--gguf_mmproj", default="")
     p.add_argument("--llama_server", default="")
     p.add_argument("--no_4bit", action="store_true")
-    p.add_argument("--think_find", action="store_true", help="let the model think before placing boxes")
+    p.add_argument("--think_find", action="store_true", help="have the model note what is there before placing boxes")
     p.add_argument("--max_time", type=float, default=300.0)  # per answer; quality over speed
     args = p.parse_args()
 

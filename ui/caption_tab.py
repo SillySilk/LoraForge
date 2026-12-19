@@ -300,8 +300,8 @@ class CaptionTab(QWidget):
             omit_layout.addWidget(box)
         omit_layout.addStretch()
         self._think_find = QCheckBox("Think while finding boxes")
-        self._think_find.setToolTip("The model reasons before it places the boxes. May place "
-                                    "them better; can take several minutes longer.")
+        self._think_find.setToolTip("The model first notes every character and piece of text, "
+                                    "then places the boxes. Helps on busy pictures; a little slower.")
         self._think_find.setChecked(QSettings(SETTINGS_ORG, SETTINGS_APP).value(
             _KEY_THINK, False, type=bool))
         self._think_find.toggled.connect(

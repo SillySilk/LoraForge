@@ -17,9 +17,7 @@ MAX_ITEMS = 24
 # model can see faces and clothing, and replies get room to finish.
 CROP_MIN_SIDE = 768
 FIND_TOKENS, BOX_TOKENS, SUMMARY_TOKENS = 2048, 512, 1024
-# Thinking before placing boxes is a switch the maintainer is trying out (2026-12-16);
-# the hidden reasoning needs far more room than the answer itself.
-THINK_FIND_TOKENS = 8192
+NOTES_TOKENS = 768        # the look-over before placing boxes ("Think" switch)
 LABELS = ("character", "object", "text")
 CANVASES = ("single", "multi_panel", "collage")
 ROOT_KEYS = ("width", "height", "bbox_coord_space", "bbox_format", "summary", "items")
@@ -45,6 +43,28 @@ FIND_PROMPT = (
     'description of how they look, "bbox_2d": [x1, y1, x2, y2], "text": exact words (text items '
     'only)}. Coordinates are 0 to 1000 relative to the full image, from the top-left. '
     'Copy visible text exactly, keeping its case. Skip the background itself.')
+# The "Think" switch. The model's own open-ended thinking was tried first and dropped
+# (2026-12-18): on a busy picture it argued with the find prompt's rules until its budget
+# ran out, and the longer it went the worse its boxes got. A fixed checklist always ends.
+# Objects are left out of it: noting them made the find pass box furniture.
+NOTES_PROMPT = (
+    'Look over this image and take short notes for someone who will draw boxes on it. '
+    'One line per item, nothing else:\n'
+    'CHARACTER: their own name if you recognise them, otherwise one plain word such as '
+    'Woman or Dog; where they are; how much of the body shows; who or what overlaps them.\n'
+    'TEXT: the exact words, and where they are.\n'
+    'List every character, left to right, even small, partly hidden or cut-off ones, then '
+    'every piece of text. Each item once. No coordinates.')
+
+
+def find_prompt(notes: str = "") -> str:
+    """The find prompt, with the notes from the look-over when there are any."""
+    if not notes:
+        return FIND_PROMPT
+    return (FIND_PROMPT + "\n\nNotes from a first look at the image, to help you miss "
+            "nothing; trust the image where they differ:\n" + notes)
+
+
 # What the Caption tab's "Leave out" boxes can drop (maintainer decision 2026-12-13):
 # a restyle keeps every element but none of the style, colour, lighting or setting
 # words. "characters" keeps what a character does and wears but not how they look
@@ -505,9 +525,9 @@ def readable(crop):
 def make_layout(image, ask, omit=frozenset(), log=print, think_find=False):
     """The two passes: find and box things, then describe each box and the whole
     picture. `ask(image, prompt, max_tokens) -> str` is the describe model; `omit` holds
-    OMIT_KEYS to leave out. With `think_find` the find pass is asked as
-    `ask(image, prompt, max_tokens, think=True)` so the model reasons first. Returns a valid draft, or None with the reason logged;
-    boxes are never made up."""
+    OMIT_KEYS to leave out. With `think_find` the model first notes who and what is in
+    the picture, and places the boxes from those notes. Returns a valid draft, or None
+    with the reason logged; boxes are never made up."""
     from core.caption_clean import clean_caption
 
     omit = frozenset(omit)
@@ -518,16 +538,15 @@ def make_layout(image, ask, omit=frozenset(), log=print, think_find=False):
     iw, ih = image.size
     width, height = canvas_size(iw, ih)
     try:
+        notes = ""
         if think_find:
-            log("[Layout] thinking before finding boxes (this can take several minutes)…")
-            found = parse_find_reply(ask(image, FIND_PROMPT, THINK_FIND_TOKENS, think=True))
-        else:
-            found = parse_find_reply(ask(image, FIND_PROMPT, FIND_TOKENS))
+            log("[Layout] looking the picture over before finding boxes…")
+            notes = _strip_thinking(ask(image, NOTES_PROMPT, NOTES_TOKENS)).strip()
+            log(f"[Layout] noted:\n{notes}" if notes else
+                "[Layout] the model gave no notes; finding boxes without them.")
+        found = parse_find_reply(ask(image, find_prompt(notes), FIND_TOKENS))
     except LayoutError as e:
         log(f"[Layout] the find pass failed: {e}")
-        if think_find:
-            log("[Layout] thinking may have run out of time or room before it answered; "
-                "try again with Think off.")
         return None
     if "text" in omit:
         found = [e for e in found if e["label"] != "text"]

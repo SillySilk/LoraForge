@@ -227,26 +227,39 @@ def test_small_crops_enlarged_for_the_model():
     assert ml.readable(big) is big
 
 
-def test_think_find_asks_only_the_find_pass_to_think():
+def _noting(notes):
     calls = []
 
-    class Thinking(_FakeAsk):
-        def __call__(self, image, prompt, max_tokens, think=False):
-            calls.append((prompt.split(" ")[0], max_tokens, think))
-            reply = super().__call__(image, prompt, max_tokens)
-            return "<think>[1, 2, 3] {\"x\": 1}</think>" + reply if think else reply
+    class Noting(_FakeAsk):
+        def __call__(self, image, prompt, max_tokens):
+            calls.append((prompt, max_tokens))
+            return notes if prompt == ml.NOTES_PROMPT else super().__call__(image, prompt, max_tokens)
+    return Noting(_TWO_CHARS_AND_TEXT), calls
 
-    d = ml.make_layout(_image(), Thinking(_TWO_CHARS_AND_TEXT), think_find=True)
+
+def test_think_find_takes_short_notes_then_places_boxes_from_them():
+    """Open-ended thinking ran past its budget on busy pictures, arguing with the
+    instructions; the notes are a fixed checklist with a small cap."""
+    ask, calls = _noting("CHARACTER: Marge; left")
+    d = ml.make_layout(_image(), ask, think_find=True)
     assert ml.validate_draft(d) == "" and len(d["items"]) == 3
-    assert calls[0] == ("Find", ml.THINK_FIND_TOKENS, True)
-    assert not any(think for _, _, think in calls[1:])
+    assert calls[0] == (ml.NOTES_PROMPT, ml.NOTES_TOKENS)
+    find, tokens = calls[1]
+    assert find.startswith(ml.FIND_PROMPT) and "CHARACTER: Marge; left" in find
+    assert tokens == ml.FIND_TOKENS
+    assert not any("CHARACTER: Marge" in p for p, _ in calls[2:])
 
 
-def test_think_find_failure_says_what_to_try():
+def test_notes_leave_objects_and_coordinates_to_the_find_pass():
+    assert "OBJECT" not in ml.NOTES_PROMPT and "No coordinates" in ml.NOTES_PROMPT
+
+
+def test_empty_notes_are_logged_and_boxes_still_placed():
     lines = []
-    ask = lambda image, prompt, max_tokens, think=False: "<think>the boxes are at [1, 2"
-    assert ml.make_layout(_image(), ask, log=lines.append, think_find=True) is None
-    assert any("try again with Think off" in line for line in lines)
+    ask, calls = _noting("  ")
+    assert ml.make_layout(_image(), ask, log=lines.append, think_find=True) is not None
+    assert calls[1][0] == ml.FIND_PROMPT
+    assert any("no notes" in line for line in lines)
 
 
 def test_with_name_keeps_a_caption_that_already_names():

@@ -317,9 +317,9 @@ def test_omit_color_lighting_background_in_prompts():
 def test_no_omit_prompts_unchanged():
     ask = _FakeAsk(_TWO_CHARS_AND_TEXT)
     ml.make_layout(_image(), ask)
-    assert _summary_prompt(ask) == ml.summary_prompt(characters=["left", "right"])
+    assert _summary_prompt(ask) == ml.summary_prompt({"text"}, characters=["left", "right"])
     assert all(rule not in p for p in _box_prompts(ask)
-               for k, rule in ml._RULES.items() if k != "style")
+               for k, rule in ml._RULES.items() if k not in ("style", "text"))
 
 
 def test_medium_goes_in_meta_not_captions():
@@ -368,6 +368,38 @@ def test_nearby_text_merges_into_one_quoted_box():
     for p in _box_prompts(ask):
         if p.startswith("This crop shows"):
             assert "Do not quote or repeat" in p
+
+
+def test_separate_speech_bubbles_stay_separate():
+    # the model's own boxes for two bubbles side by side (2026-12-18)
+    ask = _FakeAsk(
+        '[{"label":"character","name":"Man1","bbox_2d":[192,444,312,853]},'
+        '{"label":"text","name":"a","bbox_2d":[60,85,448,359],"text":"WHERE DID YOU GO?"},'
+        '{"label":"text","name":"b","bbox_2d":[554,105,942,379],"text":"Nowhere."}]')
+    d = ml.make_layout(_image(1000, 800), ask)
+    assert sorted(i["text"] for i in d["items"] if i["label"] == "text") \
+        == ['"Nowhere."', '"WHERE DID YOU GO?"']
+
+
+def test_boxed_words_stay_out_of_the_other_captions():
+    rule = ml._RULES["text"]
+    ask = _FakeAsk(_TWO_CHARS_AND_TEXT)
+    ml.make_layout(_image(), ask)
+    for p in ask.prompts:
+        if not p.startswith(("Find every", "This crop shows")):
+            assert rule in p
+    ask = _FakeAsk('[{"label":"character","name":"cook","bbox_2d":[100,100,500,900]}]')
+    ml.make_layout(_image(), ask)
+    assert all(rule not in p for p in ask.prompts)   # nothing boxed: captions may say it
+
+
+def test_sentences_quoting_boxed_words_are_dropped():
+    cap = ("A navy poster. At the top, the words 'MIDNIGHT EXPRESS' are shown. A lone figure "
+           "stands below. It reads 'Who? Me.' The mood is bleak, and it's late.")
+    assert ml.drop_quoting(cap, ["MIDNIGHT\nEXPRESS", "Who? Me."]) \
+        == "A navy poster. A lone figure stands below. The mood is bleak, and it's late."
+    assert ml.drop_quoting("The shop is open.", ["OPEN"]) == "The shop is open."
+    assert ml.drop_quoting("A shirt reading 'ROCK ON'.", ["ROCK ON"]) == "A shirt reading."
 
 
 def test_text_caption_drops_the_words():

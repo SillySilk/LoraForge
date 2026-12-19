@@ -13,6 +13,7 @@ import re
 MIN_SIDE = 1280   # the canvas's shorter side, in pixels (maintainer decision 2026-12-14)
 MIN_BOX_PX = 24          # a box narrower or shorter than this on the canvas is dropped
 MAX_ITEMS = 24
+MAX_LINE_SHAPE = 3.0     # a line's height over its width per letter (tight lines run 1 to 2.5)
 # Quality over speed (maintainer decision 2026-12-16): small crops are enlarged so the
 # model can see faces and clothing, and replies get room to finish.
 CROP_MIN_SIDE = 768
@@ -199,15 +200,38 @@ def strip_words(caption: str, text: str) -> str:
     return re.sub(r"^[,.;:\s]+", "", out)
 
 
+def drop_quoting(caption: str, texts) -> str:
+    """The caption without the sentences that quote any boxed words. The prompts ask for
+    this too, but on a poster the model quotes them anyway (2026-12-18)."""
+    out = caption
+    for text in sorted(texts, key=len, reverse=True):
+        words = r"\s+".join(re.escape(w) for w in unquoted(text).split())
+        out = re.sub(r"[\"'“‘]" + words + r"[.,!?]?[\"'”’]", "\0", out, flags=re.I)
+    if "\0" not in out:
+        return caption
+    kept = [p for p in re.split(r"(?<=[.!?\0])\s+(?=[A-Z])", out) if "\0" not in p]
+    if kept:
+        return " ".join(kept)
+    return re.sub(r"\s+([,.;:])", r"\1", re.sub(r"\s{2,}", " ", out.replace("\0", ""))).strip()
+
+
+def _one_line(entry, box) -> bool:
+    """Whether a text box fits one line of its words. A speech bubble or a whole block is
+    far taller than its letters are wide, so it is already complete."""
+    words = unquoted(entry["text"])
+    return "\n" not in words and (box[3] - box[1]) * len(words) <= MAX_LINE_SHAPE * (box[2] - box[0])
+
+
 def _near(a, b) -> bool:
-    """Two text boxes close enough to read as one block (gap under half a line)."""
+    """Two single lines close enough to read as one block (gap under half a line)."""
     gap = 0.5 * min(a[3] - a[1], b[3] - b[1])
     return not (a[2] + gap < b[0] or b[2] + gap < a[0] or a[3] + gap < b[1] or b[3] + gap < a[1])
 
 
 def merge_text(boxed: list) -> list:
-    """Text boxes that sit close together merged into one, words joined in reading
-    order (top to bottom, then left to right), one box around them all."""
+    """Single lines of text that sit close together merged into one, words joined in
+    reading order (top to bottom, then left to right), one box around them all. Whole
+    blocks stay apart: two speech bubbles side by side are two boxes."""
     texts = [eb for eb in boxed if eb[0]["label"] == "text"]
     groups = [[eb] for eb in texts]
     merged = True
@@ -215,7 +239,8 @@ def merge_text(boxed: list) -> list:
         merged = False
         for i in range(len(groups)):
             for j in range(i + 1, len(groups)):
-                if any(_near(a[1], b[1]) for a in groups[i] for b in groups[j]):
+                if any(_one_line(*a) and _one_line(*b) and _near(a[1], b[1])
+                       for a in groups[i] for b in groups[j]):
                     groups[i] += groups.pop(j)
                     merged = True
                     break
@@ -574,6 +599,11 @@ def make_layout(image, ask, omit=frozenset(), log=print, think_find=False):
     order = {k: n for n, k in enumerate(names)}   # characters listed left to right
     boxed.sort(key=lambda eb: order.get(id(eb), -1))
 
+    # Boxed words live in their text box only: repeated in another caption, the generator
+    # draws them a second time outside it.
+    words = [e["text"] for e, _ in boxed if e["label"] == "text"]
+    said = omit | {"text"} if words else omit
+
     sx, sy = iw / width, ih / height
     items, captioned, cast_looks = [], set(), []
     for eb in boxed:
@@ -586,17 +616,20 @@ def make_layout(image, ask, omit=frozenset(), log=print, think_find=False):
             prompt = text_box_prompt(entry["text"], omit)
         else:
             others = [n for k, n in names.items() if k != id(eb)]
-            prompt = box_prompt(entry["label"], names.get(id(eb), entry["name"]), omit, others)
+            prompt = box_prompt(entry["label"], names.get(id(eb), entry["name"]), said, others)
         caption = clean_caption(ask(crop, prompt, BOX_TOKENS))
         if entry["label"] == "text":
             caption = strip_words(caption, entry["text"])
+        else:
+            caption = drop_quoting(caption, words)
         if not caption:
             log(f"[Layout] no caption for {entry['name']}; box left out.")
             continue
         if id(eb) in names:
             caption = with_name(caption, names[id(eb)])
-            looks = clean_caption(ask(crop, character_looks_prompt(names[id(eb)], omit),
+            looks = clean_caption(ask(crop, character_looks_prompt(names[id(eb)], said),
                                      BOX_TOKENS))
+            looks = drop_quoting(looks, words)
             if looks:
                 cast_looks.append(with_name(looks, names[id(eb)]))
             else:
@@ -612,11 +645,12 @@ def make_layout(image, ask, omit=frozenset(), log=print, think_find=False):
         return None
     cast = [names[k] for k in names if k in captioned]
     try:
-        summary = parse_summary_reply(ask(image, summary_prompt(omit, folded, cast),
+        summary = parse_summary_reply(ask(image, summary_prompt(said, folded, cast),
                                               SUMMARY_TOKENS))
     except LayoutError as e:
         log(f"[Layout] the summary pass failed: {e}")
         return None
+    summary["caption"] = drop_quoting(summary["caption"], words) or summary["caption"]
     if cast_looks:   # one line per character, as the extension's Characters list writes them
         summary["caption"] = "\n".join([summary["caption"]] + cast_looks)
     if not summary["meta"] or "style" in omit:

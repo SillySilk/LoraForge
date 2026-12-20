@@ -557,3 +557,68 @@ def test_recheck_finds_small_text_in_a_close_up_once():
 
 def test_recheck_fails_without_any_usable_answer():
     assert _rechecked(_TextAsk(["sorry"] * 5))[0] is None
+
+
+# ---- text that is read must be boxed (maintainer rule 2026-12-20) -------------
+
+class _ListingAsk(_FakeAsk):
+    """Lists text it doesn't box, then answers the look for it with `located`, in order."""
+
+    def __init__(self, find_reply, *located):
+        super().__init__(find_reply)
+        self.located = list(located)
+
+    def __call__(self, image, prompt, max_tokens):
+        if prompt.startswith("Find where this writing"):
+            self.prompts.append(prompt)
+            return self.located.pop(0) if self.located else '{"items": []}'
+        return super().__call__(image, prompt, max_tokens)
+
+
+_LISTED = ('{"visible_text": ["OPEN", "Exit only"], "items": ['
+           '{"label":"text","name":"sign","bbox_2d":[100,100,400,200],"text":"Open"}]}')
+
+
+def test_listed_text_without_a_box_is_found_and_boxed():
+    ask = _ListingAsk(_LISTED, _found(([600, 800, 800, 850], "Exit only")))
+    d = ml.make_layout(_image(), ask, log=lambda m: None)
+    assert [i["text"] for i in d["items"]] == ['"Open"', '"Exit only"']
+    locate = [p for p in ask.prompts if p.startswith("Find where")]
+    assert len(locate) == 1 and '"Exit only"' in locate[0] and "OPEN" not in locate[0]
+
+
+def test_text_that_cannot_be_placed_is_reported_not_made_up():
+    lines = []
+    ask = _ListingAsk(_LISTED)
+    d = ml.make_layout(_image(), ask, log=lines.append)
+    assert len(d["items"]) == 1
+    assert len([p for p in ask.prompts if p.startswith("Find where")]) == 5   # close-ups too
+    assert any(ml.UNPLACED in line and "Exit only" in line for line in lines)
+    ask = _ListingAsk(_LISTED.replace("]}", ',{"label":"object","name":"car","bbox_2d":[0,300,900,900]}]}', 1))
+    ml.make_layout(_image(), ask, omit={"text"}, log=lambda m: None)
+    assert not any(p.startswith("Find where") for p in ask.prompts)
+
+
+def test_unboxed_text_ignores_line_splits_but_counts_repeats():
+    e = lambda t: {"label": "text", "text": t}
+    assert ml.unboxed_text(["HOT", "SOUP!"], [e("Hot\nsoup")]) == []
+    assert ml.unboxed_text(["HOT SOUP"], [e("HOT"), e("SOUP")]) == []
+    assert ml.unboxed_text(["EXIT", "EXIT"], [e("EXIT")]) == ["EXIT"]
+
+
+def test_text_is_never_dropped_for_size_or_count():
+    assert ml.text_canvas_box([995, 500, 1000, 502], 1280, 1280) == [1256, 629, 1280, 653]
+    many = [([x * 100, y * 200, x * 100 + 5, y * 200 + 5], f"w{x}{y}") for x in range(6) for y in range(5)]
+    d = ml.make_layout(_image(), _FakeAsk(_found(*many)), log=lambda m: None)
+    assert len(d["items"]) == 30 > ml.MAX_ITEMS
+
+
+def test_text_keeps_its_box_without_a_description_and_asks_for_placement():
+    class Silent(_FakeAsk):
+        def __call__(self, image, prompt, max_tokens):
+            said = super().__call__(image, prompt, max_tokens)
+            return "" if prompt.startswith("This crop shows") else said
+    ask = Silent(_found(([100, 100, 400, 200], "OPEN")))
+    d = ml.make_layout(_image(), ask, log=lambda m: None)
+    assert d["items"][0]["text"] == '"OPEN"' and d["items"][0]["caption"]
+    assert "exactly where it is placed" in _box_prompts(ask)[0]

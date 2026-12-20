@@ -32,7 +32,7 @@ from core import forge_api
 from core.caption_rules import parse_rules
 from core.caption_runner import CaptionJob, CaptionRunner, chain_for_style
 from core.describe_models import read_describe_defaults
-from core.moss_layout import reference_data_url, validate_draft
+from core.moss_layout import UNPLACED, reference_data_url, validate_draft
 from core.moss_layout_process import (MossLayoutProcess, layout_model_problem,
                                       layout_model_warning)
 from core.settings import SETTINGS_APP, SETTINGS_ORG, AppSettings
@@ -177,6 +177,7 @@ class CaptionTab(QWidget):
         self._layout.log_line.connect(self._on_log)
         self._layout.finished.connect(self._on_layout_finished)
         self._layout_out = ""
+        self._unplaced = 0         # text the model read but could not place, this run
         self._recheck_was = None   # text boxes before a running recheck; None = not rechecking
         self._build_ui()
 
@@ -502,6 +503,7 @@ class CaptionTab(QWidget):
             self._status.setText(f"Can't start: {problem}")
             return
         self._log.clear()
+        self._unplaced = 0
         warning = layout_model_warning(describe_id)
         if warning:
             self._log.append(f"[Layout] {warning}")
@@ -537,6 +539,9 @@ class CaptionTab(QWidget):
             self._result.setPlainText(text)
             self._status.setText("Done. Edit it, then Save or Send." if self._recheck_was is None
                                  else recheck_summary(self._recheck_was, text_boxes(json.loads(text))))
+            if self._unplaced:
+                self._status.setText(f"{self._status.text()} {self._unplaced} piece(s) of text could "
+                                     f"not be placed — see the log.")
         else:
             self._status.setText("The layout stopped or failed — see the log." if self._recheck_was is None
                                  else "The recheck stopped or failed; the layout is unchanged. See the log.")
@@ -546,6 +551,7 @@ class CaptionTab(QWidget):
         self._refresh_buttons()
 
     def _on_log(self, line: str):
+        self._unplaced += UNPLACED in line
         self._log.append(line)
 
     def _on_finished(self, ok: bool):

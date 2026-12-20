@@ -9,6 +9,7 @@ validate_draft mirrors the extension's compile.js, so a file it accepts loads th
 import json
 import math
 import re
+from collections import Counter
 
 MIN_SIDE = 1280   # the canvas's shorter side, in pixels (maintainer decision 2026-12-14)
 MIN_BOX_PX = 24          # a box narrower or shorter than this on the canvas is dropped
@@ -42,7 +43,8 @@ FIND_PROMPT = (
     'effects, signatures and watermarks, including the edges and corners. List what you '
     'can read in "visible_text", or leave it empty if there is no writing; never guess or '
     'make up words.\n'
-    'Then list the boxes in "items". Everything in "visible_text" must have a text item, '
+    'Then list the boxes in "items". Every entry in "visible_text" must have a text item '
+    'boxed exactly where it appears, with no exceptions, '
     'even when it is small, in the background, or on something a character wears or holds. '
     'Text that sits close together (the lines of one sign, a title block, one speech '
     'bubble) is one text item with one box around all of it; separate signs or bubbles are '
@@ -83,6 +85,20 @@ TEXT_FIND_PROMPT = (
     'Reply with JSON only: {"items": [{"label": "text", "name": what it is on, "bbox_2d": '
     '[x1, y1, x2, y2], "text": the exact words}]}. Coordinates are 0 to 1000 relative to the '
     'full image, from the top-left. If there is no writing, reply {"items": []}.')
+
+
+# Every piece of text the model reads must end up in a box (maintainer rule 2026-12-20).
+# Words it listed but did not box are looked for by name with this.
+UNPLACED = "could not find where this text is"     # the Caption tab shows log lines with this
+
+
+def text_locate_prompt(missing) -> str:
+    return ('Find where this writing appears in the image: '
+            + json.dumps(list(missing), ensure_ascii=False) + '. Box each piece tightly, exactly '
+            'where it appears, however small. Leave out any that is not in this image.\n'
+            'Reply with JSON only: {"items": [{"label": "text", "name": what it is on, "bbox_2d": '
+            '[x1, y1, x2, y2], "text": the exact words}]}. Coordinates are 0 to 1000 relative to '
+            'the full image, from the top-left.')
 
 
 def text_read_prompt(words: str) -> str:
@@ -206,9 +222,11 @@ def box_prompt(label: str, name: str, omit=frozenset(), others=()) -> str:
 def text_box_prompt(text: str, omit=frozenset()) -> str:
     # The words go in the item's own text field; the caption is only how they look.
     looks = "font or lettering style, size" if "color" in omit else "font or lettering style, size, colour"
-    return (f'This crop shows the words {quoted(text)}. Describe only how the lettering looks, '
-            f'in one sentence: {looks} and what it is written on. Do not quote or repeat '
-            f'the words themselves.' + _box_rules(omit))
+    return (f'This crop shows the words {quoted(text)}. In one or two sentences, describe how that '
+            f'lettering looks ({looks}) and exactly where it is placed: what it is written on, '
+            f'which part of that thing it is on, and whether it is straight, tilted, curved, '
+            f'vertical or stacked in lines. Do not quote or repeat the words themselves.'
+            + _box_rules(omit))
 
 
 def unquoted(text: str) -> str:
@@ -385,6 +403,19 @@ def to_canvas_box(b, width: int, height: int):
     return px
 
 
+def text_canvas_box(b, width: int, height: int) -> list:
+    """Like to_canvas_box for text, which is never dropped: a box too small to use is
+    grown around its centre instead."""
+    out = [0, 0, 0, 0]
+    for axis, size in ((0, width), (1, height)):
+        lo, hi = sorted(min(max(round(v / 1000 * size), 0), size) for v in (b[axis], b[axis + 2]))
+        if hi - lo < MIN_BOX_PX:
+            lo = min(max((lo + hi - MIN_BOX_PX) // 2, 0), size - MIN_BOX_PX)
+            hi = lo + MIN_BOX_PX
+        out[axis], out[axis + 2] = lo, hi
+    return out
+
+
 def _strip_thinking(text: str) -> str:
     """The reply after any thinking: up to a closing </think> (the template may hold
     the opening tag), and an unclosed <think> to the end (cut off by the budget)."""
@@ -473,6 +504,33 @@ def parse_find_reply(text: str) -> list:
                 continue
             item["text"] = words
         out.append(item)
+    return out
+
+
+def listed_text(reply: str) -> list:
+    """The words a find reply says it can read ("visible_text"), boxed or not."""
+    for src in _json_sources(reply):
+        for v in _json_values(src):
+            if isinstance(v, dict) and isinstance(v.get("visible_text"), list):
+                return [w.strip() for w in v["visible_text"] if isinstance(w, str) and w.strip()]
+    return []
+
+
+def _words(text: str) -> list:
+    return re.findall(r"\w+", text.casefold()) or [text.strip()]
+
+
+def unboxed_text(listed: list, entries: list) -> list:
+    """The listed text no text entry holds. Words are used up as they match, so a word
+    listed twice needs boxing twice; lines may be split or joined differently."""
+    have = Counter(w for e in entries if e["label"] == "text" for w in _words(e["text"]))
+    out = []
+    for text in listed:
+        need = Counter(_words(text))
+        if need - have:
+            out.append(text)
+        else:
+            have -= need
     return out
 
 
@@ -585,10 +643,10 @@ def readable(crop):
     return crop.resize((max(1, round(w * k)), max(1, round(h * k))), Image.LANCZOS)
 
 
-def _crop(image, box, width: int, height: int):
+def _crop(image, box, width: int, height: int, margin: float = 0.10):
     """What is inside a canvas box, with a margin, cut from the picture and made readable."""
     sx, sy = image.size[0] / width, image.size[1] / height
-    x1, y1, x2, y2 = crop_rect(box, width, height)
+    x1, y1, x2, y2 = crop_rect(box, width, height, margin)
     return readable(image.crop((int(x1 * sx), int(y1 * sy),
                                 max(int(x1 * sx) + 1, int(round(x2 * sx))),
                                 max(int(y1 * sy) + 1, int(round(y2 * sy))))))
@@ -627,6 +685,52 @@ def _add_unseen(boxed: list, extra: list) -> list:
     return boxed
 
 
+def _seen_text(found: list, view, width: int, height: int) -> list:
+    """The text among a view's find entries, as entry-box pairs on the canvas."""
+    out = []
+    for entry in found:
+        whole = _from_view(entry["bbox_2d"], view) if entry["label"] == "text" else None
+        if whole:
+            out.append((entry, text_canvas_box(whole, width, height)))
+    return out
+
+
+def _place_text(image, ask, listed: list, boxed: list, width: int, height: int, log) -> list:
+    """`boxed` with a box added for every piece of listed text that has none: looked for by
+    name in the whole picture, then in close-ups. What can't be found is logged, since a
+    box in a made-up place would be wrong."""
+    missing = unboxed_text(listed, [e for e, _ in boxed])
+    texts = [eb for eb in boxed if eb[0]["label"] == "text"]
+    for view, where in _text_views(image):
+        if not missing:
+            break
+        log(f"[Layout] finding where this text is: {', '.join(missing)}")
+        try:
+            found = parse_find_reply(ask(view, text_locate_prompt(missing), FIND_TOKENS))
+        except LayoutError as e:
+            log(f"[Layout] that look gave no usable answer: {e}")
+            continue
+        seen = _seen_text(found, where, width, height)
+        texts = _add_unseen(texts, seen)
+        placed = {w for e, _ in seen for w in _words(e["text"])}
+        missing = [m for m in missing if not set(_words(m)) <= placed]
+    for text in missing:
+        log(f"[Layout] {UNPLACED}: {quoted(text)}")
+    return [eb for eb in boxed if eb[0]["label"] != "text"] + texts
+
+
+def _text_caption(ask, image, box, width: int, height: int, words: str, omit, log) -> str:
+    """How a piece of text looks and what it sits on, from a crop wide enough to show that.
+    Never empty: text always gets its box."""
+    from core.caption_clean import clean_caption
+    crop = _crop(image, box, width, height, margin=0.5)
+    said = clean_caption(ask(crop, text_box_prompt(words, omit), BOX_TOKENS))
+    caption = strip_words(said, words) or said
+    if not caption:
+        log(f"[Layout] the model did not describe {quoted(words)}; boxed without a description.")
+    return caption or "Visible writing."
+
+
 def _read_text(ask, crop, words: str) -> str:
     """The words in a crop, read closely; the first reading when the reply is unusable."""
     try:
@@ -643,8 +747,6 @@ def recheck_text(image, draft: dict, ask, omit=frozenset(), log=print):
     is (so hand edits survive). Text boxes already there are read again too: one with no
     writing in it goes, and one whose words were right keeps its caption. None, with the
     reason logged, when the recheck fails."""
-    from core.caption_clean import clean_caption
-
     omit = frozenset(omit) - {"text"}     # asking for the text overrides leaving it out
     width, height = draft["width"], draft["height"]
     old = [i for i in draft["items"] if i["label"] == "text"]
@@ -657,22 +759,13 @@ def recheck_text(image, draft: dict, ask, omit=frozenset(), log=print):
             log(f"[Layout] that look gave no usable answer: {e}")
             continue
         replies += 1
-        seen = []
-        for entry in found:
-            whole = _from_view(entry["bbox_2d"], where) if entry["label"] == "text" else None
-            box = to_canvas_box(whole, width, height) if whole else None
-            if box:
-                seen.append((entry, box))
-        boxed = _add_unseen(boxed, seen)
+        boxed = _add_unseen(boxed, _seen_text(found, where, width, height))
     if not replies:
         log("[Layout] the text recheck failed; the layout is unchanged.")
         return None
     boxed = _add_unseen(merge_text(boxed), [
         ({"label": "text", "name": "text", "text": i["text"], "bbox_2d": i["bbox"]}, i["bbox"])
         for i in old])
-    if len(boxed) > MAX_ITEMS:
-        log(f"[Layout] kept the {MAX_ITEMS} largest of {len(boxed)} pieces of text.")
-        boxed = sorted(boxed, key=lambda eb: _area(eb[1]), reverse=True)[:MAX_ITEMS]
     boxed.sort(key=lambda eb: (eb[1][1], eb[1][0]))
 
     texts = []
@@ -688,11 +781,7 @@ def recheck_text(image, draft: dict, ask, omit=frozenset(), log=print):
         if same:
             item = {**same, "bbox": box}
         else:
-            said = clean_caption(ask(crop, text_box_prompt(words, omit), BOX_TOKENS))
-            caption = strip_words(said, words) or said
-            if not caption:
-                log(f"[Layout] no caption for {quoted(words)}; box left out.")
-                continue
+            caption = _text_caption(ask, image, box, width, height, words, omit, log)
             item = {"label": "text", "caption": caption, "bbox": box, "text": quoted(words)}
         texts.append(item)
         log(f"[Layout] ({n}/{len(boxed)}) text: {quoted(words)}")
@@ -738,7 +827,8 @@ def make_layout(image, ask, omit=frozenset(), log=print, think_find=False):
             notes = _strip_thinking(ask(image, NOTES_PROMPT, NOTES_TOKENS)).strip()
             log(f"[Layout] noted:\n{notes}" if notes else
                 "[Layout] the model gave no notes; finding boxes without them.")
-        found = parse_find_reply(ask(image, find_prompt(notes), FIND_TOKENS))
+        reply = ask(image, find_prompt(notes), FIND_TOKENS)
+        found = parse_find_reply(reply)
     except LayoutError as e:
         log(f"[Layout] the find pass failed: {e}")
         return None
@@ -746,11 +836,14 @@ def make_layout(image, ask, omit=frozenset(), log=print, think_find=False):
         found = [e for e in found if e["label"] != "text"]
     boxed = []
     for entry in found:
-        box = to_canvas_box(entry["bbox_2d"], width, height)
+        place = text_canvas_box if entry["label"] == "text" else to_canvas_box
+        box = place(entry["bbox_2d"], width, height)
         if box is None:
             log(f"[Layout] dropped a box too small to use: {entry['name']}")
             continue
         boxed.append((entry, box))
+    if "text" not in omit:
+        boxed = _place_text(image, ask, listed_text(reply), boxed, width, height, log)
     boxed = merge_text(boxed)
     boxed, folded = thin_objects(boxed, width, height)
     if folded:
@@ -760,8 +853,10 @@ def make_layout(image, ask, omit=frozenset(), log=print, think_find=False):
         return None
     if len(boxed) > MAX_ITEMS:
         area = lambda eb: (eb[1][2] - eb[1][0]) * (eb[1][3] - eb[1][1])
-        keep = set(id(eb) for eb in sorted(boxed, key=area, reverse=True)[:MAX_ITEMS])
-        log(f"[Layout] kept the {MAX_ITEMS} largest of {len(boxed)} boxes.")
+        texts = [eb for eb in boxed if eb[0]["label"] == "text"]      # always kept
+        rest = sorted((eb for eb in boxed if eb[0]["label"] != "text"), key=area, reverse=True)
+        keep = set(id(eb) for eb in texts + rest[:max(0, MAX_ITEMS - len(texts))])
+        log(f"[Layout] kept all the text and the largest other boxes: {len(keep)} of {len(boxed)}.")
         boxed = [eb for eb in boxed if id(eb) in keep]
 
     names = character_names(boxed, omit)
@@ -778,15 +873,11 @@ def make_layout(image, ask, omit=frozenset(), log=print, think_find=False):
         entry, box = eb
         crop = _crop(image, box, width, height)
         if entry["label"] == "text":
-            prompt = text_box_prompt(entry["text"], omit)
+            caption = _text_caption(ask, image, box, width, height, entry["text"], omit, log)
         else:
             others = [n for k, n in names.items() if k != id(eb)]
             prompt = box_prompt(entry["label"], names.get(id(eb), entry["name"]), said, others)
-        caption = clean_caption(ask(crop, prompt, BOX_TOKENS))
-        if entry["label"] == "text":
-            caption = strip_words(caption, entry["text"])
-        else:
-            caption = drop_quoting(caption, words)
+            caption = drop_quoting(clean_caption(ask(crop, prompt, BOX_TOKENS)), words)
         if not caption:
             log(f"[Layout] no caption for {entry['name']}; box left out.")
             continue

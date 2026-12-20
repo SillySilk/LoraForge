@@ -1504,7 +1504,8 @@ class TrainTab(QWidget):
         self._keep_epochs_spin.setValue(getattr(rd, "save_last_n_epochs", 3))
         self._network_weights_edit.setText(rd.network_weights or "")
         self._metadata_check.setChecked(rd.embed_metadata)
-        self._sample_enable_check.setChecked(rd.sample_enabled)
+        # Not restored from the set: previews are on unless switched off for this one run.
+        self._sample_enable_check.setChecked(True)
         self._sample_prompts_edit.setPlainText("\n".join(rd.sample_prompts or []))
         idx = {"character": 0, "concept": 1, "style": 2}.get(rd.subject_type, 0)
         self._subject_combo.setCurrentIndex(idx)
@@ -2008,6 +2009,7 @@ class TrainTab(QWidget):
                 QMessageBox.warning(self, "Cannot Add to Batch", str(e))
                 return
         self.add_to_batch_requested.emit(rd)
+        self.reset_previews_to_on()
         self.status_message.emit(f"Added '{rd.lora_name}' to batch queue.")
 
     def _browse_network_weights(self):
@@ -2117,6 +2119,10 @@ class TrainTab(QWidget):
             fractions.append((e / epochs, e))
             e += every
         return fractions
+
+    def reset_previews_to_on(self):
+        """Previews off lasts for one run; the next one starts with them on again."""
+        self._sample_enable_check.setChecked(True)
 
     def _update_sample_schedule(self):
         self._tickbar.set_schedule(self._sample_positions())
@@ -2342,6 +2348,9 @@ class TrainTab(QWidget):
         self._log_edit.clear()
         for w in self._moss_warnings:
             self._on_log_line(f"[LoRA Forge] {w}")
+        if not self._sample_enable_check.isChecked():
+            self._on_log_line(
+                "[LoRA Forge] Previews are OFF for this run — no sample images.")
         params = self._training_params
         total = params.get("total_steps", 3000)
         self._rp(kind="progress", step=0, total=total)
@@ -2506,9 +2515,10 @@ class TrainTab(QWidget):
         previews = f"{Path(run_dir) / 'sample'}"
         if self._app_settings is not None:
             if self._app_settings.get("sample_enable"):
-                previews += "  (every epoch)"
+                every = self._sample_every()
+                previews += "  (every epoch)" if every == 1 else f"  (every {every} epochs)"
             else:
-                previews += "  (disabled)"
+                previews = "⚠ OFF — this run will make no sample images"
         info = (
             f"• {self._image_count} images · {total} steps\n"
             f"• {mode}\n"
@@ -2950,6 +2960,7 @@ class TrainTab(QWidget):
         self.training_active.emit(False)
         self._preview_timer.stop()
         self._poll_sample_dir()  # catch the final sample set
+        self.reset_previews_to_on()
         from core import run_manifest
         kohya = (self._run_engine or self.engine()) == models.KOHYA
         # A user Stop must read as "interrupted" (resumable), never "failed" --

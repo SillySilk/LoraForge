@@ -1195,6 +1195,7 @@ class MainWindow(QMainWindow):
             return
         for rd in [main, *runs]:
             self._batch_tab.add_run(rd)
+        self._train_tab.reset_previews_to_on()
         self._switch_tab(5)
         self._batch_tab.start_queue(ask_about_captions=caption)
 

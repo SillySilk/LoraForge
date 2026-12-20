@@ -343,3 +343,15 @@ def test_rename_chain_still_reaches_the_oldest_store(tmp_path):
 def test_store_names_are_lora_forge():
     import core.settings as S
     assert (S.SETTINGS_ORG, S.SETTINGS_APP) == ("LoRA Forge", "LoRA Forge")
+
+
+def test_previews_off_is_not_remembered(tmp_path):
+    """Off is a one-run choice: neither this session's nor an older version's saved
+    "off" reaches the next launch."""
+    a = _appsettings(tmp_path)
+    a.set("sample_enable", False)
+    assert a.get("sample_enable") is False
+    assert _appsettings(tmp_path).get("sample_enable") is True
+    a._s.setValue("sample_enable", False)   # written by versions up to 3.2.4
+    a._s.sync()
+    assert _appsettings(tmp_path).get("sample_enable") is True

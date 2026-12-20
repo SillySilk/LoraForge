@@ -40,7 +40,7 @@ def test_run_definition_roundtrip():
 
 def test_rundefinition_new_fields_default_and_roundtrip():
     rd = _rd()
-    assert rd.sample_enabled is False
+    assert rd.sample_enabled is True
     assert rd.sample_prompts == []
     assert rd.subject_type == ""
     rd2 = _rd(sample_enabled=True, sample_prompts=["a", "b"],
@@ -672,3 +672,21 @@ def test_second_run_rebuilds_its_own_style_from_shared_sidecars(tmp_path, monkey
     txt = (folder / "a.txt").read_text(encoding="utf-8")
     assert "field" in txt and "stands" not in txt
     assert cm.load(str(folder))["caption_style"] == "tags"
+
+
+def test_queued_run_previews_follow_its_own_snapshot(tmp_path, monkeypatch):
+    from core.batch import BatchRunner
+    import core.batch as batch_mod
+    captured = []
+
+    def _capture(**kw):
+        captured.append(kw)
+        return ("cfg.toml", None)
+    monkeypatch.setattr(batch_mod, "generate_configs", _capture)
+    for on in (True, False):
+        runner = BatchRunner()
+        monkeypatch.setattr(runner._trainer, "start", lambda cfg, sd, model="anima": None)
+        runner.start([_caption_run(tmp_path, f"ds{on}", captioned=True,
+                                   sample_enabled=on, sample_prompts=["p"])])
+    assert "sample_prompts" in captured[0]["extra_args"]
+    assert "sample_prompts" not in captured[1]["extra_args"]

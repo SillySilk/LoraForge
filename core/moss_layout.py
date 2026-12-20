@@ -32,18 +32,29 @@ MAX_OBJECTS = 3
 MIN_OBJECT_SHARE = 0.04   # an object box under this share of the canvas is not boxed
 INSIDE_CHARACTER = 0.6    # an object this much inside a character box belongs to them
 
+# The reply starts with the words it can read, so the model has to ask itself about text
+# before it draws any box; asked only for boxes, it often skipped text (2026-12-19).
 FIND_PROMPT = (
-    'Find every character and piece of visible text in this image, and only the few '
-    f'large objects that are central to the picture (at most {MAX_OBJECTS}). Do not list '
-    'small props, anything a character wears or holds, furniture or background clutter. '
+    'Find every character and every piece of visible text in this image, and only the few '
+    f'large objects that are central to the picture (at most {MAX_OBJECTS}).\n'
+    'First ask yourself: is there any writing in this image? Check signs, speech bubbles, '
+    'captions, titles, logos, labels, screens, book covers, clothing, tattoos, sound '
+    'effects, signatures and watermarks, including the edges and corners. List what you '
+    'can read in "visible_text", or leave it empty if there is no writing; never guess or '
+    'make up words.\n'
+    'Then list the boxes in "items". Everything in "visible_text" must have a text item, '
+    'even when it is small, in the background, or on something a character wears or holds. '
     'Text that sits close together (the lines of one sign, a title block, one speech '
-    'bubble) is one text item with one box around all of it. '
-    'Reply with JSON only: a list of {"label": "character" | "object" | "text", '
+    'bubble) is one text item with one box around all of it; separate signs or bubbles are '
+    'separate items. Apart from their text, do not list small props, anything a character '
+    'wears or holds, furniture or background clutter, and skip the background itself.\n'
+    'Reply with JSON only: {"visible_text": [the exact words of each piece of text], '
+    '"items": [{"label": "character" | "object" | "text", '
     '"name": the character\'s own name if you recognise them, otherwise one plain word '
     'for what they are plus a number, such as Woman1, Woman2, Man1 or Dog1, never a '
     'description of how they look, "bbox_2d": [x1, y1, x2, y2], "text": exact words (text items '
-    'only)}. Coordinates are 0 to 1000 relative to the full image, from the top-left. '
-    'Copy visible text exactly, keeping its case. Skip the background itself.')
+    'only)}]}. Coordinates are 0 to 1000 relative to the full image, from the top-left. '
+    'Copy visible text exactly, keeping its case.')
 # The "Think" switch. The model's own open-ended thinking was tried first and dropped
 # (2026-12-18): on a busy picture it argued with the find prompt's rules until its budget
 # ran out, and the longer it went the worse its boxes got. A fixed checklist always ends.
@@ -53,7 +64,8 @@ NOTES_PROMPT = (
     'One line per item, nothing else:\n'
     'CHARACTER: their own name if you recognise them, otherwise one plain word such as '
     'Woman or Dog; where they are; how much of the body shows; who or what overlaps them.\n'
-    'TEXT: the exact words, and where they are.\n'
+    'TEXT: the exact words, and where they are, including small writing on signs, clothing, '
+    'screens, and in the corners.\n'
     'List every character, left to right, even small, partly hidden or cut-off ones, then '
     'every piece of text. Each item once. No coordinates.')
 
@@ -403,6 +415,8 @@ def _box_list(values: list):
                           and all(isinstance(e, dict) for e in x)), None)
             if inner is not None:
                 return inner
+            if v.get("items") == []:
+                return []
     if any(isinstance(v, list) and not v for v in values):
         return []
     return None

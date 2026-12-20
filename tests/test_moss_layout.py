@@ -64,6 +64,13 @@ def test_parse_find_reply_fenced_and_chatty():
     assert len(items) == 1 and items[0]["label"] == "character"
 
 
+def test_parse_find_reply_with_the_text_check_first():
+    reply = ('```json\n{"visible_text": ["OPEN"], "items": ['
+             '{"label":"text","name":"sign","bbox_2d":[1,2,300,400],"text":"OPEN"}]}\n```')
+    assert [i["text"] for i in ml.parse_find_reply(reply)] == ["OPEN"]
+    assert ml.parse_find_reply('{"visible_text": [], "items": []}') == []
+
+
 def test_parse_find_reply_rejects_pixel_coords():
     reply = '[{"label":"object","name":"car","bbox_2d":[10,10,1500,900]}]'
     with pytest.raises(ml.LayoutError) as e:

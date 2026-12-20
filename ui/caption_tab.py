@@ -51,6 +51,8 @@ _KEY_DIR = "caption_tab/last_dir"
 _KEY_STYLE = "caption_tab/style"
 # Saved, unlike Leave out: it is a way of working being tried out, not a per-picture choice.
 _KEY_THINK = "caption_tab/think_find"
+_KEY_KEEP_LORA = "caption_tab/keep_lora"
+_KEY_KEEP_CHARACTERS = "caption_tab/keep_characters"
 
 
 def is_image(path: str) -> bool:
@@ -344,6 +346,14 @@ class CaptionTab(QWidget):
                                   "MOSS Layout tab of the running Forge")
         self._send_btn.clicked.connect(self._send)
         out_row.addWidget(self._send_btn)
+        self._keep_lora = self._keep_box(
+            "Keep LoRA", _KEY_KEEP_LORA,
+            "Sending leaves the LoRA already loaded in MOSS Layout, and its trigger words, in place")
+        self._keep_characters = self._keep_box(
+            "Keep characters", _KEY_KEEP_CHARACTERS,
+            "Sending leaves the characters already loaded in MOSS Layout, and their boxes, in place")
+        out_row.addWidget(self._keep_lora)
+        out_row.addWidget(self._keep_characters)
         out_row.addStretch()
         right.addLayout(out_row)
 
@@ -381,6 +391,14 @@ class CaptionTab(QWidget):
                                else f"Save {ext} next to image")
         self._refresh_buttons()
 
+    def _keep_box(self, label: str, key: str, tip: str) -> QCheckBox:
+        """A remembered on/off switch for what a Send leaves alone in MOSS Layout."""
+        box = QCheckBox(label)
+        box.setToolTip(tip)
+        box.setChecked(QSettings(SETTINGS_ORG, SETTINGS_APP).value(key, False, type=bool))
+        box.toggled.connect(lambda on: QSettings(SETTINGS_ORG, SETTINGS_APP).setValue(key, on))
+        return box
+
     def _refresh_buttons(self):
         busy = self.is_busy()
         has_text = bool(self._result.toPlainText().strip())
@@ -390,7 +408,8 @@ class CaptionTab(QWidget):
         self._save_btn.setEnabled(has_text and bool(self._image) and not busy)
         self._style.setEnabled(not busy)
         self._omit_row.setEnabled(not busy)
-        self._send_btn.setVisible(self._is_layout())
+        for w in (self._send_btn, self._keep_lora, self._keep_characters):
+            w.setVisible(self._is_layout())
         self._send_btn.setEnabled(has_text and bool(self._image) and not busy)
 
     # ---- actions ------------------------------------------------------------
@@ -526,7 +545,9 @@ class CaptionTab(QWidget):
             return
         url = AppSettings().get("forge_api_url")
         self._status.setText("Sending to Forge…")
-        error = forge_api.send_layout(url, draft, Path(self._image).stem, image)
+        error = forge_api.send_layout(url, draft, Path(self._image).stem, image,
+                                      keep_lora=self._keep_lora.isChecked(),
+                                      keep_characters=self._keep_characters.isChecked())
         self._status.setText(error or "Sent to MOSS Layout in Forge.")
 
     def _keep_pasted_image(self) -> bool:

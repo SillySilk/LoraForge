@@ -95,19 +95,26 @@ def _http_detail(e) -> str:
         return str(e)
 
 
-def send_layout(api_url: str, draft: dict, scene_name: str, image_data_url: str = "") -> str:
+def send_layout(api_url: str, draft: dict, scene_name: str, image_data_url: str = "",
+                keep_lora: bool = False, keep_characters: bool = False) -> str:
     """Put a MOSS Layout draft into the MOSS Layout tab of a running Forge.
 
     Saves it under JSONscenes/LoRA Forge/ through the extension's scene route, then
     asks the open tab to load it (the extension's inbox). "" on success, else a
-    message for the user. Never starts Forge."""
+    message for the user. Never starts Forge.
+
+    keep_lora / keep_characters leave what the tab already has loaded in place. An older
+    extension would ignore them and replace everything, so it is asked first."""
     try:
+        if keep_lora or keep_characters:
+            _get(api_url, "/moss_layout/inbox/options")
         saved = _post(api_url, "/moss_layout/scenes/save",
                       {"path": f"LoRA Forge/{scene_name}",
                        "content": json.dumps(draft, indent=2, ensure_ascii=False),
                        "overwrite": True}, timeout=30.0)
         _post(api_url, "/moss_layout/inbox",
-              {"scene": saved["path"], "image": image_data_url}, timeout=30.0)
+              {"scene": saved["path"], "image": image_data_url,
+               "keep_lora": keep_lora, "keep_characters": keep_characters}, timeout=30.0)
     except urllib.error.HTTPError as e:
         if e.code == 404:
             return ("Forge's MOSS Layout extension is missing or out of date. "

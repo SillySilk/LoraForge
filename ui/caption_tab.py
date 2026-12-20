@@ -89,6 +89,17 @@ def check_layout_text(text: str):
     return (None, problem) if problem else (draft, "")
 
 
+def text_boxes(draft: dict) -> list:
+    """The words of a layout's text boxes."""
+    return sorted(i["text"] for i in draft["items"] if i["label"] == "text")
+
+
+def recheck_summary(before: list, after: list) -> str:
+    if before == after:
+        return "Text rechecked: nothing to change." if after else "Text rechecked: no text found."
+    return f"Text rechecked: {len(after)} text box(es), was {len(before)}. Check them, then Save or Send."
+
+
 def read_result(folder: str, image_name: str) -> str:
     txt = Path(folder) / Path(image_name).with_suffix(".txt").name
     try:
@@ -166,6 +177,7 @@ class CaptionTab(QWidget):
         self._layout.log_line.connect(self._on_log)
         self._layout.finished.connect(self._on_layout_finished)
         self._layout_out = ""
+        self._recheck_was = None   # text boxes before a running recheck; None = not rechecking
         self._build_ui()
 
     # ---- public -----------------------------------------------------------
@@ -318,7 +330,13 @@ class CaptionTab(QWidget):
         self._stop_btn = QPushButton("■  Stop")
         self._stop_btn.setObjectName("btn_stop")
         self._stop_btn.clicked.connect(self._stop)
+        self._recheck_btn = QPushButton("Recheck text")
+        self._recheck_btn.setObjectName("af_btn_ghost")
+        self._recheck_btn.setToolTip("Look at the picture again for writing only, close up, and "
+                                     "fix the layout's text boxes. Everything else stays as it is.")
+        self._recheck_btn.clicked.connect(self._recheck_text)
         run_row.addWidget(self._run_btn)
+        run_row.addWidget(self._recheck_btn)
         run_row.addWidget(self._stop_btn)
         self._status = QLabel("")
         self._status.setObjectName("af_eyebrow_mute")
@@ -408,7 +426,9 @@ class CaptionTab(QWidget):
         self._save_btn.setEnabled(has_text and bool(self._image) and not busy)
         self._style.setEnabled(not busy)
         self._omit_row.setEnabled(not busy)
-        for w in (self._send_btn, self._keep_lora, self._keep_characters):
+        self._recheck_btn.setEnabled(has_text and bool(self._image) and not busy)
+        self._result.setReadOnly(busy and self._recheck_was is not None)  # edits would be lost
+        for w in (self._recheck_btn, self._send_btn, self._keep_lora, self._keep_characters):
             w.setVisible(self._is_layout())
         self._send_btn.setEnabled(has_text and bool(self._image) and not busy)
 
@@ -423,15 +443,27 @@ class CaptionTab(QWidget):
             settings.setValue(_KEY_DIR, str(Path(path).parent))
             self.load_image(path)
 
-    def _start(self):
+    def _can_start(self) -> bool:
         if not self._image or self.is_busy():
-            return
+            return False
         reason = self._gpu_busy_check()
         if reason:
             self._status.setText(f"Can't start: {reason}.")
-            return
+            return False
         if not self._sdscripts_path:
             self._status.setText("Set the sd-scripts path in Setup first.")
+            return False
+        return True
+
+    def _recheck_text(self):
+        draft, problem = check_layout_text(self._result.toPlainText().strip())
+        if draft is None:
+            self._status.setText(f"Can't recheck: {problem}")
+        elif self._can_start():
+            self._start_layout(recheck=draft)
+
+    def _start(self):
+        if not self._can_start():
             return
         if self._is_layout():
             self._start_layout()
@@ -462,7 +494,8 @@ class CaptionTab(QWidget):
             self._cleanup()
         self._refresh_buttons()
 
-    def _start_layout(self):
+    def _start_layout(self, recheck: dict = None):
+        """Make a layout, or with `recheck` check that layout's text again."""
         describe_id, describe_cache, _ = read_describe_defaults()
         problem = layout_model_problem(describe_id)
         if problem:
@@ -475,11 +508,18 @@ class CaptionTab(QWidget):
         self._work_dir = stage_image(self._image)
         staged = str(Path(self._work_dir) / Path(self._image).name)
         self._layout_out = str(layout_result_path(staged))
-        self._status.setText("Making the layout… (the first run loads the model)")
+        current = ""
+        self._recheck_was = None
+        if recheck:
+            current = str(Path(self._work_dir) / "recheck.json")
+            Path(current).write_text(json.dumps(recheck, ensure_ascii=False), encoding="utf-8")
+            self._recheck_was = text_boxes(recheck)
+        self._status.setText("Rechecking the text…" if recheck else
+                             "Making the layout… (the first run loads the model)")
         self._layout.start(self._sdscripts_path, staged, self._layout_out,
                            model_id=describe_id, cache_dir=describe_cache or "",
                            omit={k for k, b in self._omit_boxes.items() if b.isChecked()},
-                           think_find=self._think_find.isChecked())
+                           think_find=self._think_find.isChecked(), recheck=current)
         self._refresh_buttons()
 
     def _stop(self):
@@ -495,10 +535,13 @@ class CaptionTab(QWidget):
                 text = ""
         if text:
             self._result.setPlainText(text)
-            self._status.setText("Done. Edit it, then Save or Send.")
+            self._status.setText("Done. Edit it, then Save or Send." if self._recheck_was is None
+                                 else recheck_summary(self._recheck_was, text_boxes(json.loads(text))))
         else:
-            self._status.setText("The layout stopped or failed — see the log.")
+            self._status.setText("The layout stopped or failed — see the log." if self._recheck_was is None
+                                 else "The recheck stopped or failed; the layout is unchanged. See the log.")
         self._layout_out = ""
+        self._recheck_was = None
         self._cleanup()
         self._refresh_buttons()
 

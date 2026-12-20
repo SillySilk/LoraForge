@@ -70,6 +70,30 @@ NOTES_PROMPT = (
     'every piece of text. Each item once. No coordinates.')
 
 
+# "Recheck text": the model looks for writing and nothing else, then reads each piece from
+# its own enlarged crop. Asked for people and boxes as well, it skips or misreads text.
+TILE_SHARE = 0.6          # each of the four close-up tiles, as a share of the picture's sides
+TEXT_FIND_PROMPT = (
+    'Find every piece of writing in this image, and nothing else. Look slowly over the whole '
+    'image, including the edges and corners: signs, speech bubbles, captions, titles, logos, '
+    'labels, screens, book covers, clothing, tattoos, sound effects, signatures and '
+    'watermarks, however small. Never guess or make up words.\n'
+    'Text that sits close together (the lines of one sign, a title block, one speech bubble) '
+    'is one item with one box around all of it; separate signs or bubbles are separate items.\n'
+    'Reply with JSON only: {"items": [{"label": "text", "name": what it is on, "bbox_2d": '
+    '[x1, y1, x2, y2], "text": the exact words}]}. Coordinates are 0 to 1000 relative to the '
+    'full image, from the top-left. If there is no writing, reply {"items": []}.')
+
+
+def text_read_prompt(words: str) -> str:
+    return ('Read the writing in this close crop, letter by letter. An earlier look read it as '
+            f'{json.dumps(unquoted(words), ensure_ascii=False)}, which may be wrong or incomplete. '
+            'Copy exactly what is written: keep the spelling (even when it is misspelled), the '
+            'case, the punctuation and the line breaks. Ignore other writing cut off at the '
+            'edges of the crop, and never guess words you cannot see. Reply with JSON only: '
+            '{"text": "the exact words"}, or {"text": ""} if there is no writing.')
+
+
 def find_prompt(notes: str = "") -> str:
     """The find prompt, with the notes from the look-over when there are any."""
     if not notes:
@@ -561,6 +585,137 @@ def readable(crop):
     return crop.resize((max(1, round(w * k)), max(1, round(h * k))), Image.LANCZOS)
 
 
+def _crop(image, box, width: int, height: int):
+    """What is inside a canvas box, with a margin, cut from the picture and made readable."""
+    sx, sy = image.size[0] / width, image.size[1] / height
+    x1, y1, x2, y2 = crop_rect(box, width, height)
+    return readable(image.crop((int(x1 * sx), int(y1 * sy),
+                                max(int(x1 * sx) + 1, int(round(x2 * sx))),
+                                max(int(y1 * sy) + 1, int(round(y2 * sy))))))
+
+
+def _text_views(image):
+    """(picture, its [x1,y1,x2,y2] as shares of the whole): the full picture, then four
+    overlapping close-ups, where small writing is big enough to notice."""
+    iw, ih = image.size
+    yield image, (0.0, 0.0, 1.0, 1.0)
+    for y in (0.0, 1 - TILE_SHARE):
+        for x in (0.0, 1 - TILE_SHARE):
+            v = (x, y, x + TILE_SHARE, y + TILE_SHARE)
+            yield readable(image.crop((int(v[0] * iw), int(v[1] * ih),
+                                       int(round(v[2] * iw)), int(round(v[3] * ih))))), v
+
+
+def _from_view(b, view):
+    """A 0-1000 box in a view as a 0-1000 box in the whole picture; None when it touches a
+    side the view was cut at, where the writing may carry on past the cut."""
+    for n in range(4):
+        cut = view[n] > 0.001 if n < 2 else view[n] < 0.999
+        if cut and (b[n] <= 10 if n < 2 else b[n] >= 990):
+            return None
+    w, h = view[2] - view[0], view[3] - view[1]
+    return [view[0] * 1000 + b[0] * w, view[1] * 1000 + b[1] * h,
+            view[0] * 1000 + b[2] * w, view[1] * 1000 + b[3] * h]
+
+
+def _add_unseen(boxed: list, extra: list) -> list:
+    """`boxed` plus the text in `extra` it doesn't cover yet. An extra box that is mostly
+    uncovered replaces the smaller ones inside it."""
+    for eb in extra:
+        if sum(_inside_share(eb[1], b) for _, b in boxed) < 0.5:
+            boxed = [o for o in boxed if _inside_share(o[1], eb[1]) < 0.5] + [eb]
+    return boxed
+
+
+def _read_text(ask, crop, words: str) -> str:
+    """The words in a crop, read closely; the first reading when the reply is unusable."""
+    try:
+        data = extract_json(ask(crop, text_read_prompt(words), BOX_TOKENS))
+    except LayoutError:
+        return unquoted(words)
+    if not (isinstance(data, dict) and isinstance(data.get("text"), str)):
+        return unquoted(words)
+    return unquoted(data["text"])
+
+
+def recheck_text(image, draft: dict, ask, omit=frozenset(), log=print):
+    """The draft with its text boxes found and read again, and everything else left as it
+    is (so hand edits survive). Text boxes already there are read again too: one with no
+    writing in it goes, and one whose words were right keeps its caption. None, with the
+    reason logged, when the recheck fails."""
+    from core.caption_clean import clean_caption
+
+    omit = frozenset(omit) - {"text"}     # asking for the text overrides leaving it out
+    width, height = draft["width"], draft["height"]
+    old = [i for i in draft["items"] if i["label"] == "text"]
+    boxed, replies = [], 0
+    for n, (view, where) in enumerate(_text_views(image), 1):
+        log(f"[Layout] looking for text ({n}/5)…")
+        try:
+            found = parse_find_reply(ask(view, TEXT_FIND_PROMPT, FIND_TOKENS))
+        except LayoutError as e:
+            log(f"[Layout] that look gave no usable answer: {e}")
+            continue
+        replies += 1
+        seen = []
+        for entry in found:
+            whole = _from_view(entry["bbox_2d"], where) if entry["label"] == "text" else None
+            box = to_canvas_box(whole, width, height) if whole else None
+            if box:
+                seen.append((entry, box))
+        boxed = _add_unseen(boxed, seen)
+    if not replies:
+        log("[Layout] the text recheck failed; the layout is unchanged.")
+        return None
+    boxed = _add_unseen(merge_text(boxed), [
+        ({"label": "text", "name": "text", "text": i["text"], "bbox_2d": i["bbox"]}, i["bbox"])
+        for i in old])
+    if len(boxed) > MAX_ITEMS:
+        log(f"[Layout] kept the {MAX_ITEMS} largest of {len(boxed)} pieces of text.")
+        boxed = sorted(boxed, key=lambda eb: _area(eb[1]), reverse=True)[:MAX_ITEMS]
+    boxed.sort(key=lambda eb: (eb[1][1], eb[1][0]))
+
+    texts = []
+    for n, (entry, box) in enumerate(boxed, 1):
+        crop = _crop(image, box, width, height)
+        words = _read_text(ask, crop, entry["text"])
+        if not words:
+            log(f"[Layout] no writing there after all: {quoted(entry['text'])}")
+            continue
+        same = next((i for i in old if unquoted(i["text"]) == words
+                     and max(_inside_share(i["bbox"], box), _inside_share(box, i["bbox"])) >= 0.5),
+                    None)
+        if same:
+            item = {**same, "bbox": box}
+        else:
+            said = clean_caption(ask(crop, text_box_prompt(words, omit), BOX_TOKENS))
+            caption = strip_words(said, words) or said
+            if not caption:
+                log(f"[Layout] no caption for {quoted(words)}; box left out.")
+                continue
+            item = {"label": "text", "caption": caption, "bbox": box, "text": quoted(words)}
+        texts.append(item)
+        log(f"[Layout] ({n}/{len(boxed)}) text: {quoted(words)}")
+
+    # Newly boxed words must not also be quoted elsewhere, or they are drawn twice.
+    words = [unquoted(i["text"]) for i in texts]
+    clean = lambda caption: "\n".join(drop_quoting(line, words) or line
+                                      for line in caption.split("\n"))
+    items = []
+    for i in draft["items"]:
+        if i["label"] != "text":
+            items.append({**i, "caption": clean(i["caption"])})
+    first = next((n for n, i in enumerate(draft["items"]) if i["label"] == "text"), len(items))
+    items[first:first] = texts
+    out = {**draft, "items": items,
+           "summary": {**draft["summary"], "caption": clean(draft["summary"]["caption"])}}
+    problem = validate_draft(out)
+    if problem:
+        log(f"[Layout] the rechecked layout failed its check: {problem}")
+        return None
+    return out
+
+
 def make_layout(image, ask, omit=frozenset(), log=print, think_find=False):
     """The two passes: find and box things, then describe each box and the whole
     picture. `ask(image, prompt, max_tokens) -> str` is the describe model; `omit` holds
@@ -618,14 +773,10 @@ def make_layout(image, ask, omit=frozenset(), log=print, think_find=False):
     words = [e["text"] for e, _ in boxed if e["label"] == "text"]
     said = omit | {"text"} if words else omit
 
-    sx, sy = iw / width, ih / height
     items, captioned, cast_looks = [], set(), []
     for eb in boxed:
         entry, box = eb
-        x1, y1, x2, y2 = crop_rect(box, width, height)
-        crop = readable(image.crop((int(x1 * sx), int(y1 * sy),
-                           max(int(x1 * sx) + 1, int(round(x2 * sx))),
-                           max(int(y1 * sy) + 1, int(round(y2 * sy))))))
+        crop = _crop(image, box, width, height)
         if entry["label"] == "text":
             prompt = text_box_prompt(entry["text"], omit)
         else:

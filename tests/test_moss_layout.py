@@ -489,3 +489,71 @@ def test_adult_content_asked_for_plainly():
     woman = next(p for p in boxes if '"Woman1"' in p)
     assert "The others in the picture are Man1" in woman
     assert "The others in the picture are" not in next(p for p in boxes if "one object" in p)
+
+
+# ---- Recheck text -----------------------------------------------------------
+
+import json as _json
+
+
+class _TextAsk:
+    """`views` are the find replies in order (full picture, then four tiles); `reads` maps
+    an earlier reading to what the close look says."""
+
+    def __init__(self, views, reads=None):
+        self.views, self.reads, self.prompts = list(views), reads or {}, []
+
+    def __call__(self, image, prompt, max_tokens):
+        self.prompts.append(prompt)
+        if prompt == ml.TEXT_FIND_PROMPT:
+            return self.views.pop(0) if self.views else '{"items": []}'
+        if prompt.startswith("Read the writing"):
+            for was, now in self.reads.items():
+                if _json.dumps(was) in prompt:
+                    return _json.dumps({"text": now})
+            return "no idea"
+        return "Bold white letters on a board."
+
+
+def _found(*items):
+    return _json.dumps({"items": [{"label": "text", "name": "sign", "bbox_2d": b, "text": t}
+                                  for b, t in items]})
+
+
+def _rechecked(ask, *texts, caption="A shop."):
+    items = [{"label": "character", "caption": "Woman1 waves.", "bbox": [0, 0, 400, 1280]}]
+    items += [{"label": "text", "caption": "Mine.", "bbox": b, "text": t, "tags": ["neon"]}
+              for b, t in texts]
+    d = {"width": 1280, "height": 1280, "bbox_coord_space": "abs", "bbox_format": "xyxy",
+         "summary": {"caption": caption}, "items": items}
+    out = ml.recheck_text(_image(1000, 1000), d, ask, log=lambda m: None)
+    return out, [i for i in out["items"] if i["label"] == "text"] if out else None
+
+
+def test_recheck_adds_missed_text_and_corrects_the_reading():
+    ask = _TextAsk([_found(([500, 100, 900, 200], "OPFN"))], {"OPFN": "OPEN"})
+    out, texts = _rechecked(ask, caption="A shop. A sign reads 'OPEN' above.\nWoman1: Tall.")
+    assert [t["text"] for t in texts] == ['"OPEN"'] and ml.validate_draft(out) == ""
+    assert out["items"][0]["caption"] == "Woman1 waves."
+    assert out["summary"]["caption"] == "A shop.\nWoman1: Tall."
+
+
+def test_recheck_keeps_right_text_and_drops_boxes_with_no_writing():
+    ask = _TextAsk([_found(([500, 100, 900, 200], "OPEN"))], {"OPEN": "OPEN", "GHOST": ""})
+    _, texts = _rechecked(ask, ([640, 128, 1152, 256], '"OPEN"'), ([640, 900, 1000, 1000], '"GHOST"'))
+    assert [(t["text"], t["caption"], t["tags"]) for t in texts] == [('"OPEN"', "Mine.", ["neon"])]
+
+
+def test_recheck_finds_small_text_in_a_close_up_once():
+    # bottom-right tile covers 0.4 to 1.0; its 500..700 is 700..820 of the picture
+    tile = _found(([500, 500, 700, 600], "tiny"), ([0, 100, 200, 200], "cut off"))
+    ask = _TextAsk([_found(), _found(), _found(), _found(), tile], {"tiny": "tiny"})
+    _, texts = _rechecked(ask)
+    assert [t["text"] for t in texts] == ['"tiny"']
+    assert texts[0]["bbox"] == [896, 896, 1050, 973]
+    again = _TextAsk([_found(([700, 700, 820, 760], "tiny")), _found(), _found(), _found(), tile])
+    assert len(_rechecked(again)[1]) == 1
+
+
+def test_recheck_fails_without_any_usable_answer():
+    assert _rechecked(_TextAsk(["sorry"] * 5))[0] is None

@@ -37,3 +37,8 @@ def test_build_layout_args_gguf_flags():
 def test_build_layout_args_think_find():
     assert "--think_find" in mp.build_layout_args("s.py", "a.png", "o.json", think_find=True)
     assert "--think_find" not in mp.build_layout_args("s.py", "a.png", "o.json")
+
+
+def test_build_layout_args_recheck():
+    assert "--recheck=c.json" in mp.build_layout_args("s.py", "a.png", "o.json", recheck="c.json")
+    assert not any(a.startswith("--recheck") for a in mp.build_layout_args("s.py", "a.png", "o.json"))

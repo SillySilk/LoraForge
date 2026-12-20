@@ -326,3 +326,32 @@ def test_browse_start_uses_saved_folder_or_nearest_parent(tmp_path):
     assert browse_start(str(tmp_path)) == str(tmp_path)
     assert browse_start(str(tmp_path / "gone" / "deeper")) == str(tmp_path)
     assert browse_start("") == ""
+
+
+def test_recheck_text_hands_over_the_edited_layout_and_reports(tmp_path, monkeypatch):
+    tab = _layout_tab()
+    try:
+        assert tab._recheck_btn.isHidden() is False and not tab._recheck_btn.isEnabled()
+        seen = {}
+        monkeypatch.setattr(ct, "read_describe_defaults", lambda: ("Qwen/Qwen3.5-4B", "", "Q"))
+        monkeypatch.setattr(tab._layout, "start", lambda *a, **k: seen.update(k, out=a[2]))
+        tab.set_sdscripts_path(str(tmp_path))
+        tab.load_image(str(_png(tmp_path / "r.png")))
+        tab._result.setPlainText("{broken")
+        tab._recheck_text()
+        assert "Can't recheck" in tab._status.text() and not seen
+        tab._result.setPlainText(_json.dumps(_DRAFT))
+        tab._recheck_text()
+        assert _json.loads(ct.Path(seen["recheck"]).read_text(encoding="utf-8")) == _DRAFT
+        fixed = {**_DRAFT, "items": _DRAFT["items"] + [
+            {"label": "text", "caption": "White.", "text": '"HI"', "bbox": [0, 0, 100, 50]}]}
+        ct.Path(seen["out"]).write_text(_json.dumps(fixed), encoding="utf-8")
+        tab._on_layout_finished(True)
+        assert _json.loads(tab._result.toPlainText()) == fixed
+        assert tab._status.text().startswith("Text rechecked: 1 text box(es), was 0.")
+        tab._recheck_text()
+        tab._on_layout_finished(False)
+        assert _json.loads(tab._result.toPlainText()) == fixed and "unchanged" in tab._status.text()
+    finally:
+        tab._cleanup()
+        _reset_style(tab)

@@ -64,6 +64,13 @@ def test_parse_find_reply_fenced_and_chatty():
     assert len(items) == 1 and items[0]["label"] == "character"
 
 
+def test_parse_find_reply_with_the_text_check_first():
+    reply = ('```json\n{"visible_text": ["OPEN"], "items": ['
+             '{"label":"text","name":"sign","bbox_2d":[1,2,300,400],"text":"OPEN"}]}\n```')
+    assert [i["text"] for i in ml.parse_find_reply(reply)] == ["OPEN"]
+    assert ml.parse_find_reply('{"visible_text": [], "items": []}') == []
+
+
 def test_parse_find_reply_rejects_pixel_coords():
     reply = '[{"label":"object","name":"car","bbox_2d":[10,10,1500,900]}]'
     with pytest.raises(ml.LayoutError) as e:
@@ -127,10 +134,13 @@ class _FakeAsk:
 
     def __call__(self, image, prompt, max_tokens):
         self.prompts.append(prompt)
+        self.sizes = getattr(self, "sizes", []) + [image.size]
         if prompt.startswith("Find every"):
             return self.find_reply
         if prompt.startswith("Describe this whole picture"):
             return '{"caption": "A cosy watercolor kitchen.", "meta": ["watercolor"], "canvas": "single"}'
+        if prompt.startswith("Here is "):
+            return "Tall, in a green apron."
         return "A close look at this part of the picture."
 
 
@@ -148,6 +158,10 @@ def test_make_layout_with_fake_ask():
 def _box_prompts(ask):
     return [p for p in ask.prompts
             if not p.startswith(("Find every", "Describe this whole picture"))]
+
+
+def _looks_prompts(ask):
+    return [p for p in ask.prompts if p.startswith("Here is ")]
 
 
 def _summary_prompt(ask):
@@ -171,7 +185,11 @@ def test_omit_characters_keeps_clothing_drops_physical_features():
     assert '"Character 1"' in char_prompts[0] and '"Character 2"' in char_prompts[1]
     summary = _summary_prompt(ask)
     assert "Character 1, Character 2" in summary
-    assert "what they wear" in summary and "hair" not in summary.split("Do not", 1)[0]
+    looks = _looks_prompts(ask)
+    assert len(looks) == 2 and all("only what they wear" in p for p in looks)
+    assert all("hair" not in p.split("do not describe their physical", 1)[0] for p in looks)
+    assert d["summary"]["caption"].splitlines()[1:] == [
+        "Character 1: Tall, in a green apron.", "Character 2: Tall, in a green apron."]
 
 
 def test_looks_in_main_caption_actions_in_boxes():
@@ -183,9 +201,72 @@ def test_looks_in_main_caption_actions_in_boxes():
     assert '"Marge Simpson"' in box and "only what they are doing" in box
     assert "clothing" in box.split("Do not", 1)[1] and "setting" in box.split("Do not", 1)[1]
     summary = _summary_prompt(ask)
-    assert "Marge Simpson" in summary and "hair" in summary and "clothing" in summary
-    assert "what any character is doing" in summary and "arranged" not in summary
+    assert "Marge Simpson" in summary and "described separately" in summary
+    assert "how any character looks" in summary and "what they are" in summary
+    looks = _looks_prompts(ask)
+    assert len(looks) == 1 and '"Marge Simpson"' in looks[0]
+    assert "hair" in looks[0] and "clothing" in looks[0]
+    assert "Do not say what they are doing" in looks[0]
     assert d["items"][0]["caption"].startswith("Marge Simpson: ")
+    assert d["summary"]["caption"] == ("A cosy watercolor kitchen.\n"
+                                       "Marge Simpson: Tall, in a green apron.")
+
+
+def test_every_character_described_in_main_caption_left_to_right():
+    ask = _FakeAsk(_TWO_CHARS_AND_TEXT)
+    d = ml.make_layout(_image(), ask)
+    lines = d["summary"]["caption"].splitlines()
+    assert lines == ["A cosy watercolor kitchen.",
+                     "left: Tall, in a green apron.", "right: Tall, in a green apron."]
+    assert [p.split(",")[0] for p in _looks_prompts(ask)] == [
+        "Here is left", "Here is right"]
+    assert ml.validate_draft(d) == ""
+
+
+def test_small_crops_enlarged_for_the_model():
+    ask = _FakeAsk(_TWO_CHARS_AND_TEXT)
+    ml.make_layout(_image(), ask)
+    crops = [sz for p, sz in zip(ask.prompts, ask.sizes)
+             if not p.startswith(("Find every", "Describe this whole picture"))]
+    assert crops and all(min(sz) >= ml.CROP_MIN_SIDE for sz in crops)
+    from PIL import Image
+    big = Image.new("RGB", (900, 1200))
+    assert ml.readable(big) is big
+
+
+def _noting(notes):
+    calls = []
+
+    class Noting(_FakeAsk):
+        def __call__(self, image, prompt, max_tokens):
+            calls.append((prompt, max_tokens))
+            return notes if prompt == ml.NOTES_PROMPT else super().__call__(image, prompt, max_tokens)
+    return Noting(_TWO_CHARS_AND_TEXT), calls
+
+
+def test_think_find_takes_short_notes_then_places_boxes_from_them():
+    """Open-ended thinking ran past its budget on busy pictures, arguing with the
+    instructions; the notes are a fixed checklist with a small cap."""
+    ask, calls = _noting("CHARACTER: Marge; left")
+    d = ml.make_layout(_image(), ask, think_find=True)
+    assert ml.validate_draft(d) == "" and len(d["items"]) == 3
+    assert calls[0] == (ml.NOTES_PROMPT, ml.NOTES_TOKENS)
+    find, tokens = calls[1]
+    assert find.startswith(ml.FIND_PROMPT) and "CHARACTER: Marge; left" in find
+    assert tokens == ml.FIND_TOKENS
+    assert not any("CHARACTER: Marge" in p for p, _ in calls[2:])
+
+
+def test_notes_leave_objects_and_coordinates_to_the_find_pass():
+    assert "OBJECT" not in ml.NOTES_PROMPT and "No coordinates" in ml.NOTES_PROMPT
+
+
+def test_empty_notes_are_logged_and_boxes_still_placed():
+    lines = []
+    ask, calls = _noting("  ")
+    assert ml.make_layout(_image(), ask, log=lines.append, think_find=True) is not None
+    assert calls[1][0] == ml.FIND_PROMPT
+    assert any("no notes" in line for line in lines)
 
 
 def test_with_name_keeps_a_caption_that_already_names():
@@ -243,9 +324,9 @@ def test_omit_color_lighting_background_in_prompts():
 def test_no_omit_prompts_unchanged():
     ask = _FakeAsk(_TWO_CHARS_AND_TEXT)
     ml.make_layout(_image(), ask)
-    assert _summary_prompt(ask) == ml.summary_prompt(characters=["left", "right"])
+    assert _summary_prompt(ask) == ml.summary_prompt({"text"}, characters=["left", "right"])
     assert all(rule not in p for p in _box_prompts(ask)
-               for k, rule in ml._RULES.items() if k != "style")
+               for k, rule in ml._RULES.items() if k not in ("style", "text"))
 
 
 def test_medium_goes_in_meta_not_captions():
@@ -294,6 +375,38 @@ def test_nearby_text_merges_into_one_quoted_box():
     for p in _box_prompts(ask):
         if p.startswith("This crop shows"):
             assert "Do not quote or repeat" in p
+
+
+def test_separate_speech_bubbles_stay_separate():
+    # the model's own boxes for two bubbles side by side (2026-12-18)
+    ask = _FakeAsk(
+        '[{"label":"character","name":"Man1","bbox_2d":[192,444,312,853]},'
+        '{"label":"text","name":"a","bbox_2d":[60,85,448,359],"text":"WHERE DID YOU GO?"},'
+        '{"label":"text","name":"b","bbox_2d":[554,105,942,379],"text":"Nowhere."}]')
+    d = ml.make_layout(_image(1000, 800), ask)
+    assert sorted(i["text"] for i in d["items"] if i["label"] == "text") \
+        == ['"Nowhere."', '"WHERE DID YOU GO?"']
+
+
+def test_boxed_words_stay_out_of_the_other_captions():
+    rule = ml._RULES["text"]
+    ask = _FakeAsk(_TWO_CHARS_AND_TEXT)
+    ml.make_layout(_image(), ask)
+    for p in ask.prompts:
+        if not p.startswith(("Find every", "This crop shows")):
+            assert rule in p
+    ask = _FakeAsk('[{"label":"character","name":"cook","bbox_2d":[100,100,500,900]}]')
+    ml.make_layout(_image(), ask)
+    assert all(rule not in p for p in ask.prompts)   # nothing boxed: captions may say it
+
+
+def test_sentences_quoting_boxed_words_are_dropped():
+    cap = ("A navy poster. At the top, the words 'MIDNIGHT EXPRESS' are shown. A lone figure "
+           "stands below. It reads 'Who? Me.' The mood is bleak, and it's late.")
+    assert ml.drop_quoting(cap, ["MIDNIGHT\nEXPRESS", "Who? Me."]) \
+        == "A navy poster. A lone figure stands below. The mood is bleak, and it's late."
+    assert ml.drop_quoting("The shop is open.", ["OPEN"]) == "The shop is open."
+    assert ml.drop_quoting("A shirt reading 'ROCK ON'.", ["ROCK ON"]) == "A shirt reading."
 
 
 def test_text_caption_drops_the_words():
@@ -369,7 +482,8 @@ def test_adult_content_asked_for_plainly():
                    '{"label":"object","name":"bed","bbox_2d":[0,600,1000,1000]}]')
     ml.make_layout(_image(), ask)
     summary = _summary_prompt(ask)
-    assert ml.FRANK in summary and "how undressed they are" in summary
+    assert ml.FRANK in summary
+    assert all("how undressed they are" in p and ml.FRANK in p for p in _looks_prompts(ask))
     boxes = [p for p in _box_prompts(ask)]
     assert all(ml.FRANK in p for p in boxes)
     woman = next(p for p in boxes if '"Woman1"' in p)

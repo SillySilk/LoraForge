@@ -39,7 +39,8 @@ def gguf_request_body(prompt: str, data_url: str, max_tokens: int) -> dict:
         "max_tokens": max_tokens,
         "temperature": 0.2,
         "top_p": 0.9,
-        # Qwen3.5 is a thinking model; hidden reasoning would eat the token budget.
+        # Qwen3.5 is a thinking model; its reasoning stays off, since it eats the token
+        # budget (the layout's Think switch asks for short notes instead).
         "chat_template_kwargs": {"enable_thinking": False},
     }
 

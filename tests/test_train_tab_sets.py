@@ -346,3 +346,29 @@ def test_is_training_reflects_trainer_running_state(monkeypatch):
     assert t.is_training() is True
     monkeypatch.setattr(t._trainer, "is_running", lambda: False)
     assert t.is_training() is False
+
+
+def test_loading_a_set_saved_without_previews_keeps_them_on():
+    t = TrainTab()
+    t.apply_run_definition(RunDefinition("S", "C:/ds", 5, sample_enabled=False))
+    assert t._sample_enable_check.isChecked() is True
+
+
+def test_previews_come_back_on_after_a_run_without_them(monkeypatch, tmp_path):
+    t = TrainTab()
+    monkeypatch.setattr(t, "_run_dir", lambda: str(tmp_path))
+    t._sample_enable_check.setChecked(False)
+    t._on_training_finished(False)
+    assert t._sample_enable_check.isChecked() is True
+
+
+def test_queueing_a_run_without_previews_turns_them_back_on(monkeypatch):
+    t = TrainTab()
+    rd = RunDefinition("S", "C:/ds", 5, model="anima", sample_enabled=False)
+    monkeypatch.setattr(t, "build_run_definition", lambda: (rd, ""))
+    queued = []
+    t.add_to_batch_requested.connect(queued.append)
+    t._sample_enable_check.setChecked(False)
+    t._add_to_batch()
+    assert queued[0].sample_enabled is False
+    assert t._sample_enable_check.isChecked() is True

@@ -67,7 +67,7 @@ class RunDefinition:
     network_weights: str = ""
     embed_metadata: bool = True
     # Full-restore extras (so a loaded set repopulates the Train tab exactly)
-    sample_enabled: bool = False
+    sample_enabled: bool = True
     sample_prompts: list = field(default_factory=list)
     subject_type: str = ""
     # Captioning (so a queued run captions with the settings it was queued with, not
@@ -469,6 +469,11 @@ class BatchRunner(QObject):
                 for w in warns:
                     self.log_line.emit(f"[Batch] {w}")
             extra = app.build_extra_training_args()
+            # The choice made when this run was queued, not whatever the UI says now.
+            app.set("sample_enable", bool(run.sample_enabled))
+            if not run.sample_enabled and not run.compare_group:
+                self.log_line.emit(
+                    f"[Batch] Previews are OFF for '{run.lora_name}' — no sample images.")
             extra.update(app.prepare_sample_args(
                 run_dir, run.lora_name, run.trigger_word,
                 prompts=resolve_sample_prompts(run),

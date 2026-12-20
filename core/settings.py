@@ -171,7 +171,8 @@ DEFAULTS = {
 # Keys held in memory for the session only — never written to the backing store, so
 # they start fresh each app launch instead of carrying last session's value over. The
 # sample-prompts box is auto-filled from the dataset, so persisting it just left stale text.
-EPHEMERAL_KEYS = {"sample_prompts"}
+# Turning previews off is a one-run choice: remembered, it silently cost later runs theirs.
+EPHEMERAL_KEYS = {"sample_prompts", "sample_enable"}
 
 
 # Anima preview seeds: prompt i renders with seed SAMPLE_SEED_BASE + i.

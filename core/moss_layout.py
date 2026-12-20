@@ -13,6 +13,12 @@ import re
 MIN_SIDE = 1280   # the canvas's shorter side, in pixels (maintainer decision 2026-12-14)
 MIN_BOX_PX = 24          # a box narrower or shorter than this on the canvas is dropped
 MAX_ITEMS = 24
+MAX_LINE_SHAPE = 3.0     # a line's height over its width per letter (tight lines run 1 to 2.5)
+# Quality over speed (maintainer decision 2026-12-16): small crops are enlarged so the
+# model can see faces and clothing, and replies get room to finish.
+CROP_MIN_SIDE = 768
+FIND_TOKENS, BOX_TOKENS, SUMMARY_TOKENS = 2048, 512, 1024
+NOTES_TOKENS = 768        # the look-over before placing boxes ("Think" switch)
 LABELS = ("character", "object", "text")
 CANVASES = ("single", "multi_panel", "collage")
 ROOT_KEYS = ("width", "height", "bbox_coord_space", "bbox_format", "summary", "items")
@@ -26,18 +32,52 @@ MAX_OBJECTS = 3
 MIN_OBJECT_SHARE = 0.04   # an object box under this share of the canvas is not boxed
 INSIDE_CHARACTER = 0.6    # an object this much inside a character box belongs to them
 
+# The reply starts with the words it can read, so the model has to ask itself about text
+# before it draws any box; asked only for boxes, it often skipped text (2026-12-19).
 FIND_PROMPT = (
-    'Find every character and piece of visible text in this image, and only the few '
-    f'large objects that are central to the picture (at most {MAX_OBJECTS}). Do not list '
-    'small props, anything a character wears or holds, furniture or background clutter. '
+    'Find every character and every piece of visible text in this image, and only the few '
+    f'large objects that are central to the picture (at most {MAX_OBJECTS}).\n'
+    'First ask yourself: is there any writing in this image? Check signs, speech bubbles, '
+    'captions, titles, logos, labels, screens, book covers, clothing, tattoos, sound '
+    'effects, signatures and watermarks, including the edges and corners. List what you '
+    'can read in "visible_text", or leave it empty if there is no writing; never guess or '
+    'make up words.\n'
+    'Then list the boxes in "items". Everything in "visible_text" must have a text item, '
+    'even when it is small, in the background, or on something a character wears or holds. '
     'Text that sits close together (the lines of one sign, a title block, one speech '
-    'bubble) is one text item with one box around all of it. '
-    'Reply with JSON only: a list of {"label": "character" | "object" | "text", '
+    'bubble) is one text item with one box around all of it; separate signs or bubbles are '
+    'separate items. Apart from their text, do not list small props, anything a character '
+    'wears or holds, furniture or background clutter, and skip the background itself.\n'
+    'Reply with JSON only: {"visible_text": [the exact words of each piece of text], '
+    '"items": [{"label": "character" | "object" | "text", '
     '"name": the character\'s own name if you recognise them, otherwise one plain word '
     'for what they are plus a number, such as Woman1, Woman2, Man1 or Dog1, never a '
     'description of how they look, "bbox_2d": [x1, y1, x2, y2], "text": exact words (text items '
-    'only)}. Coordinates are 0 to 1000 relative to the full image, from the top-left. '
-    'Copy visible text exactly, keeping its case. Skip the background itself.')
+    'only)}]}. Coordinates are 0 to 1000 relative to the full image, from the top-left. '
+    'Copy visible text exactly, keeping its case.')
+# The "Think" switch. The model's own open-ended thinking was tried first and dropped
+# (2026-12-18): on a busy picture it argued with the find prompt's rules until its budget
+# ran out, and the longer it went the worse its boxes got. A fixed checklist always ends.
+# Objects are left out of it: noting them made the find pass box furniture.
+NOTES_PROMPT = (
+    'Look over this image and take short notes for someone who will draw boxes on it. '
+    'One line per item, nothing else:\n'
+    'CHARACTER: their own name if you recognise them, otherwise one plain word such as '
+    'Woman or Dog; where they are; how much of the body shows; who or what overlaps them.\n'
+    'TEXT: the exact words, and where they are, including small writing on signs, clothing, '
+    'screens, and in the corners.\n'
+    'List every character, left to right, even small, partly hidden or cut-off ones, then '
+    'every piece of text. Each item once. No coordinates.')
+
+
+def find_prompt(notes: str = "") -> str:
+    """The find prompt, with the notes from the look-over when there are any."""
+    if not notes:
+        return FIND_PROMPT
+    return (FIND_PROMPT + "\n\nNotes from a first look at the image, to help you miss "
+            "nothing; trust the image where they differ:\n" + notes)
+
+
 # What the Caption tab's "Leave out" boxes can drop (maintainer decision 2026-12-13):
 # a restyle keeps every element but none of the style, colour, lighting or setting
 # words. "characters" keeps what a character does and wears but not how they look
@@ -66,9 +106,9 @@ def _rules(omit, keys=OMIT_KEYS) -> str:
     return "".join(" " + _RULES[k] for k in keys if k in omit)
 
 
-# Who a character is and how they look go in the main caption; their box says only
-# what they are doing (maintainer decision 2026-12-16). Saying both in both places
-# makes the generator draw the character twice.
+# Who a character is and how they look go in the main caption, one line each, as
+# "Name: looks"; their box says only what they are doing (maintainer decision
+# 2026-12-16). Saying both in both places makes the generator draw them twice.
 # Adult pictures are captioned as they are (maintainer decision 2026-12-16): models,
 # uncensored ones too, soften or skip nudity and sex unless told not to.
 FRANK = (" Describe nudity, anatomy and sexual acts plainly and accurately, in direct "
@@ -85,6 +125,20 @@ def character_box_prompt(name: str, omit=frozenset(), others=()) -> str:
             f'how they look or what they wear (no hair, skin, eyes, face, build, age or '
             f'clothing) and do not describe the setting; the main caption covers those.'
             + with_whom + FRANK + _box_rules(omit))
+
+
+def character_looks_prompt(name: str, omit=frozenset()) -> str:
+    """How one character looks, from their own crop, for their line in the main caption
+    (maintainer decision 2026-12-16): every boxed character is described there by name,
+    so boxes can be moved and re-posed and the main caption still says who is who."""
+    looks = ("only what they wear, or how undressed they are; do not describe their physical "
+             "features (hair, skin, eyes, face, build or age)" if "characters" in omit
+             else "their build, skin, hair, face and clothing, or how undressed they are")
+    return (f'Here is {name}, cropped from a larger picture. In one or two sentences starting '
+            f'with "{name}", describe how {name} looks: {looks}. Do not say what they are '
+            f'doing, their pose or expression, or where they are, and do not describe the '
+            f'setting. If anyone else is partly in the crop, describe only {name}.'
+            + FRANK + _box_rules(omit))
 
 
 def with_name(caption: str, name: str) -> str:
@@ -158,15 +212,38 @@ def strip_words(caption: str, text: str) -> str:
     return re.sub(r"^[,.;:\s]+", "", out)
 
 
+def drop_quoting(caption: str, texts) -> str:
+    """The caption without the sentences that quote any boxed words. The prompts ask for
+    this too, but on a poster the model quotes them anyway (2026-12-18)."""
+    out = caption
+    for text in sorted(texts, key=len, reverse=True):
+        words = r"\s+".join(re.escape(w) for w in unquoted(text).split())
+        out = re.sub(r"[\"'“‘]" + words + r"[.,!?]?[\"'”’]", "\0", out, flags=re.I)
+    if "\0" not in out:
+        return caption
+    kept = [p for p in re.split(r"(?<=[.!?\0])\s+(?=[A-Z])", out) if "\0" not in p]
+    if kept:
+        return " ".join(kept)
+    return re.sub(r"\s+([,.;:])", r"\1", re.sub(r"\s{2,}", " ", out.replace("\0", ""))).strip()
+
+
+def _one_line(entry, box) -> bool:
+    """Whether a text box fits one line of its words. A speech bubble or a whole block is
+    far taller than its letters are wide, so it is already complete."""
+    words = unquoted(entry["text"])
+    return "\n" not in words and (box[3] - box[1]) * len(words) <= MAX_LINE_SHAPE * (box[2] - box[0])
+
+
 def _near(a, b) -> bool:
-    """Two text boxes close enough to read as one block (gap under half a line)."""
+    """Two single lines close enough to read as one block (gap under half a line)."""
     gap = 0.5 * min(a[3] - a[1], b[3] - b[1])
     return not (a[2] + gap < b[0] or b[2] + gap < a[0] or a[3] + gap < b[1] or b[3] + gap < a[1])
 
 
 def merge_text(boxed: list) -> list:
-    """Text boxes that sit close together merged into one, words joined in reading
-    order (top to bottom, then left to right), one box around them all."""
+    """Single lines of text that sit close together merged into one, words joined in
+    reading order (top to bottom, then left to right), one box around them all. Whole
+    blocks stay apart: two speech bubbles side by side are two boxes."""
     texts = [eb for eb in boxed if eb[0]["label"] == "text"]
     groups = [[eb] for eb in texts]
     merged = True
@@ -174,7 +251,8 @@ def merge_text(boxed: list) -> list:
         merged = False
         for i in range(len(groups)):
             for j in range(i + 1, len(groups)):
-                if any(_near(a[1], b[1]) for a in groups[i] for b in groups[j]):
+                if any(_one_line(*a) and _one_line(*b) and _near(a[1], b[1])
+                       for a in groups[i] for b in groups[j]):
                     groups[i] += groups.pop(j)
                     merged = True
                     break
@@ -205,12 +283,9 @@ def summary_prompt(omit=frozenset(), mention=(), characters=()) -> str:
     also = (" Mention these in the caption too: " + ", ".join(mention) + ".") if mention else ""
     who = ""
     if characters:
-        looks = ("what they wear, or how undressed they are" if "characters" in omit
-                 else "their build, skin, hair, face and clothing, or how undressed they are")
-        who = (" Describe how each character looks (" + looks + "), calling them exactly: "
-               + ", ".join(characters) + ". Do not say what any character is doing, their "
-               "pose or expression, or where they are in the picture; each has its own box "
-               "for that.")
+        who = (" The characters (" + ", ".join(characters) + ") are described separately: "
+               "do not describe how any character looks or what they wear, what they are "
+               "doing, their pose or expression, or where they are in the picture.")
     if "style" not in omit:
         who += (' The caption must not mention the medium or art style (for example comic, '
                 'painting, photo or 3D render); those words go only in "meta".')
@@ -340,6 +415,8 @@ def _box_list(values: list):
                           and all(isinstance(e, dict) for e in x)), None)
             if inner is not None:
                 return inner
+            if v.get("items") == []:
+                return []
     if any(isinstance(v, list) and not v for v in values):
         return []
     return None
@@ -474,11 +551,22 @@ def crop_rect(box, width: int, height: int, margin: float = 0.10) -> list:
             min(width, int(math.ceil(x2 + mx))), min(height, int(math.ceil(y2 + my)))]
 
 
-def make_layout(image, ask, omit=frozenset(), log=print):
+def readable(crop):
+    """The crop enlarged, aspect kept, so its shorter side is at least CROP_MIN_SIDE."""
+    from PIL import Image
+    w, h = crop.size
+    if min(w, h) >= CROP_MIN_SIDE:
+        return crop
+    k = CROP_MIN_SIDE / float(min(w, h))
+    return crop.resize((max(1, round(w * k)), max(1, round(h * k))), Image.LANCZOS)
+
+
+def make_layout(image, ask, omit=frozenset(), log=print, think_find=False):
     """The two passes: find and box things, then describe each box and the whole
     picture. `ask(image, prompt, max_tokens) -> str` is the describe model; `omit` holds
-    OMIT_KEYS to leave out. Returns a valid draft, or None with the reason logged;
-    boxes are never made up."""
+    OMIT_KEYS to leave out. With `think_find` the model first notes who and what is in
+    the picture, and places the boxes from those notes. Returns a valid draft, or None
+    with the reason logged; boxes are never made up."""
     from core.caption_clean import clean_caption
 
     omit = frozenset(omit)
@@ -489,7 +577,13 @@ def make_layout(image, ask, omit=frozenset(), log=print):
     iw, ih = image.size
     width, height = canvas_size(iw, ih)
     try:
-        found = parse_find_reply(ask(image, FIND_PROMPT, 1024))
+        notes = ""
+        if think_find:
+            log("[Layout] looking the picture over before finding boxes…")
+            notes = _strip_thinking(ask(image, NOTES_PROMPT, NOTES_TOKENS)).strip()
+            log(f"[Layout] noted:\n{notes}" if notes else
+                "[Layout] the model gave no notes; finding boxes without them.")
+        found = parse_find_reply(ask(image, find_prompt(notes), FIND_TOKENS))
     except LayoutError as e:
         log(f"[Layout] the find pass failed: {e}")
         return None
@@ -519,27 +613,41 @@ def make_layout(image, ask, omit=frozenset(), log=print):
     order = {k: n for n, k in enumerate(names)}   # characters listed left to right
     boxed.sort(key=lambda eb: order.get(id(eb), -1))
 
+    # Boxed words live in their text box only: repeated in another caption, the generator
+    # draws them a second time outside it.
+    words = [e["text"] for e, _ in boxed if e["label"] == "text"]
+    said = omit | {"text"} if words else omit
+
     sx, sy = iw / width, ih / height
-    items, captioned = [], set()
+    items, captioned, cast_looks = [], set(), []
     for eb in boxed:
         entry, box = eb
         x1, y1, x2, y2 = crop_rect(box, width, height)
-        crop = image.crop((int(x1 * sx), int(y1 * sy),
+        crop = readable(image.crop((int(x1 * sx), int(y1 * sy),
                            max(int(x1 * sx) + 1, int(round(x2 * sx))),
-                           max(int(y1 * sy) + 1, int(round(y2 * sy)))))
+                           max(int(y1 * sy) + 1, int(round(y2 * sy))))))
         if entry["label"] == "text":
             prompt = text_box_prompt(entry["text"], omit)
         else:
             others = [n for k, n in names.items() if k != id(eb)]
-            prompt = box_prompt(entry["label"], names.get(id(eb), entry["name"]), omit, others)
-        caption = clean_caption(ask(crop, prompt, 256))
+            prompt = box_prompt(entry["label"], names.get(id(eb), entry["name"]), said, others)
+        caption = clean_caption(ask(crop, prompt, BOX_TOKENS))
         if entry["label"] == "text":
             caption = strip_words(caption, entry["text"])
+        else:
+            caption = drop_quoting(caption, words)
         if not caption:
             log(f"[Layout] no caption for {entry['name']}; box left out.")
             continue
         if id(eb) in names:
             caption = with_name(caption, names[id(eb)])
+            looks = clean_caption(ask(crop, character_looks_prompt(names[id(eb)], said),
+                                     BOX_TOKENS))
+            looks = drop_quoting(looks, words)
+            if looks:
+                cast_looks.append(with_name(looks, names[id(eb)]))
+            else:
+                log(f"[Layout] no description of how {names[id(eb)]} looks.")
         item = {"label": entry["label"], "caption": caption, "bbox": box}
         if "text" in entry:
             item["text"] = quoted(entry["text"])
@@ -551,10 +659,14 @@ def make_layout(image, ask, omit=frozenset(), log=print):
         return None
     cast = [names[k] for k in names if k in captioned]
     try:
-        summary = parse_summary_reply(ask(image, summary_prompt(omit, folded, cast), 512))
+        summary = parse_summary_reply(ask(image, summary_prompt(said, folded, cast),
+                                              SUMMARY_TOKENS))
     except LayoutError as e:
         log(f"[Layout] the summary pass failed: {e}")
         return None
+    summary["caption"] = drop_quoting(summary["caption"], words) or summary["caption"]
+    if cast_looks:   # one line per character, as the extension's Characters list writes them
+        summary["caption"] = "\n".join([summary["caption"]] + cast_looks)
     if not summary["meta"] or "style" in omit:
         del summary["meta"]
     draft = build_draft(width, height, summary, items)

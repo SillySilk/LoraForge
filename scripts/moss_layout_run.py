@@ -31,7 +31,8 @@ def main() -> int:
     p.add_argument("--gguf_mmproj", default="")
     p.add_argument("--llama_server", default="")
     p.add_argument("--no_4bit", action="store_true")
-    p.add_argument("--max_time", type=float, default=90.0)
+    p.add_argument("--think_find", action="store_true", help="have the model note what is there before placing boxes")
+    p.add_argument("--max_time", type=float, default=300.0)  # per answer; quality over speed
     args = p.parse_args()
 
     if ROOT not in sys.path:
@@ -57,7 +58,7 @@ def main() -> int:
     try:
         omit = {k for k in args.omit.split(",") if k.strip()}
         draft = make_layout(image, backend.ask, omit=omit,
-                            log=lambda m: print(m, flush=True))
+                            log=lambda m: print(m, flush=True), think_find=args.think_find)
     except be.BackendError as e:
         print(f"[Layout] ERROR: {e}", flush=True)
         return 1

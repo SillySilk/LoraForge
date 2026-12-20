@@ -237,8 +237,8 @@ def test_send_button_only_for_layout_style(tmp_path):
 def test_send_uses_forge_api(tmp_path, monkeypatch):
     sent = {}
     monkeypatch.setattr(ct.forge_api, "send_layout",
-                        lambda url, draft, name, image="": sent.update(
-                            url=url, draft=draft, name=name, image=image) or "")
+                        lambda url, draft, name, image="", **keep: sent.update(
+                            url=url, draft=draft, name=name, image=image, keep=keep) or "")
     tab = _layout_tab()
     try:
         tab.load_image(str(_png(tmp_path / "m.png")))
@@ -247,7 +247,30 @@ def test_send_uses_forge_api(tmp_path, monkeypatch):
         assert sent["name"] == "m" and sent["draft"] == _DRAFT
         assert sent["image"].startswith("data:image/jpeg;base64,")
         assert tab._status.text() == "Sent to MOSS Layout in Forge."
+        assert sent["keep"] == {"keep_lora": False, "keep_characters": False}
+        tab._keep_lora.setChecked(True)
+        tab._send()
+        assert sent["keep"] == {"keep_lora": True, "keep_characters": False}
+        tab._keep_characters.setChecked(True)
+        tab._send()
+        assert sent["keep"] == {"keep_lora": True, "keep_characters": True}
     finally:
+        tab._keep_lora.setChecked(False)
+        tab._keep_characters.setChecked(False)
+        _reset_style(tab)
+
+
+def test_keep_switches_show_with_send_and_are_remembered():
+    tab = ct.CaptionTab()
+    assert tab._keep_lora.isHidden() and tab._keep_characters.isHidden()
+    tab._style.setCurrentIndex(tab._style.findData("moss-layout"))
+    try:
+        assert not tab._keep_lora.isHidden() and not tab._keep_characters.isHidden()
+        tab._keep_characters.setChecked(True)
+        again = ct.CaptionTab()
+        assert again._keep_characters.isChecked() and not again._keep_lora.isChecked()
+    finally:
+        tab._keep_characters.setChecked(False)
         _reset_style(tab)
 
 

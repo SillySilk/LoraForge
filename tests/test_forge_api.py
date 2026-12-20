@@ -2,6 +2,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core import forge_api
@@ -74,7 +76,27 @@ def test_send_layout_posts_save_then_inbox(monkeypatch):
     save = calls[0][1]
     assert save["path"] == "LoRA Forge/ball" and save["overwrite"] is True
     assert json.loads(save["content"]) == _LAYOUT
-    assert calls[1][1] == {"scene": "LoRA Forge/ball.json", "image": "data:image/jpeg;base64,AA"}
+    assert calls[1][1] == {"scene": "LoRA Forge/ball.json", "image": "data:image/jpeg;base64,AA",
+                           "keep_lora": False, "keep_characters": False}
+
+
+def test_send_layout_keep_options_are_checked_first_then_sent(monkeypatch):
+    calls = []
+    monkeypatch.setattr(forge_api, "_get", lambda api_url, path, **k: calls.append((path, None)))
+    monkeypatch.setattr(forge_api, "_post", lambda api_url, path, body, timeout=300.0: (
+        calls.append((path, body)) or {"path": "LoRA Forge/ball.json"}))
+    assert forge_api.send_layout("http://f", _LAYOUT, "ball", keep_lora=True) == ""
+    assert [c[0] for c in calls] == [
+        "/moss_layout/inbox/options", "/moss_layout/scenes/save", "/moss_layout/inbox"]
+    assert calls[2][1]["keep_lora"] is True and calls[2][1]["keep_characters"] is False
+
+
+def test_send_layout_keep_refuses_an_extension_that_would_ignore_it(monkeypatch):
+    def missing(*a, **k):
+        raise _http_error(404)
+    monkeypatch.setattr(forge_api, "_get", missing)
+    monkeypatch.setattr(forge_api, "_post", lambda *a, **k: pytest.fail("nothing may be sent"))
+    assert "out of date" in forge_api.send_layout("http://f", _LAYOUT, "ball", keep_characters=True)
 
 
 def test_send_layout_forge_down(monkeypatch):

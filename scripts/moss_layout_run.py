@@ -20,6 +20,31 @@ def _backend_module():
     return mod
 
 
+class _Stopped(Exception):
+    """The user stopped the layout at Who's who."""
+
+
+def _who_is_who(out: str):
+    """The layout's pick callback: hand the found characters to the app and wait for its
+    answer on stdin (core.moss_cast.WHO_IS_WHO), so the model stays loaded meanwhile."""
+    from core.moss_cast import STOP, WHO_IS_WHO
+
+    def pick(found):
+        path = Path(out + ".cast.json")
+        path.write_text(json.dumps(found, ensure_ascii=False), encoding="utf-8")
+        print(WHO_IS_WHO + str(path), flush=True)
+        line = sys.stdin.readline().strip()
+        if line == STOP:
+            raise _Stopped()
+        try:
+            picks = json.loads(line) if line else {}
+        except ValueError:
+            print("[Layout] could not read the Who's who answer; everyone is Unknown.", flush=True)
+            picks = {}
+        return {int(n): p for n, p in picks.items()} if isinstance(picks, dict) else {}
+    return pick
+
+
 def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument("image")
@@ -66,9 +91,12 @@ def main() -> int:
             draft = recheck_text(image, current, backend.ask, omit=omit, log=log)
         else:
             draft = layout_for(image, backend.ask, canvas=args.canvas, omit=omit, log=log,
-                               think_find=args.think_find)
+                               think_find=args.think_find, pick=_who_is_who(args.out))
     except be.BackendError as e:
         print(f"[Layout] ERROR: {e}", flush=True)
+        return 1
+    except _Stopped:
+        print("[Layout] stopped at Who's who.", flush=True)
         return 1
     finally:
         backend.close()

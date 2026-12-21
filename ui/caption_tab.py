@@ -15,6 +15,7 @@ from PySide6.QtGui import QGuiApplication, QKeySequence, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDialog,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -32,6 +33,7 @@ from core import forge_api
 from core.caption_rules import parse_rules
 from core.caption_runner import CaptionJob, CaptionRunner, chain_for_style
 from core.describe_models import read_describe_defaults
+from ui.cast_picker import CastPickerDialog
 from core.moss_layout import UNPLACED, reference_data_url, validate_draft
 from core.moss_layout_process import (MossLayoutProcess, layout_model_problem,
                                       layout_model_warning)
@@ -52,6 +54,7 @@ _KEY_STYLE = "caption_tab/style"
 # Saved, unlike Leave out: it is a way of working being tried out, not a per-picture choice.
 _KEY_THINK = "caption_tab/think_find"
 _KEY_CANVAS = "caption_tab/canvas"
+_KEY_CAST_FILE = "caption_tab/cast_file"
 # The Canvas choice in MOSS Layout mode: Auto asks the model first (core.moss_layout.layout_for).
 _CANVAS_CHOICES = (("Auto", "auto"), ("Single", "single"), ("Panels", "multi_panel"),
                    ("Collage", "collage"))
@@ -180,6 +183,7 @@ class CaptionTab(QWidget):
         self._layout = MossLayoutProcess(self)
         self._layout.log_line.connect(self._on_log)
         self._layout.finished.connect(self._on_layout_finished)
+        self._layout.pick_needed.connect(self._on_pick_needed)
         self._layout_out = ""
         self._unplaced = 0         # text the model read but could not place, this run
         self._recheck_was = None   # text boxes before a running recheck; None = not rechecking
@@ -568,6 +572,28 @@ class CaptionTab(QWidget):
         self._recheck_was = None
         self._cleanup()
         self._refresh_buttons()
+
+    def _on_pick_needed(self, path: str):
+        """The layout waits at Who's who: show the found characters, then let it go on."""
+        try:
+            found = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self._log.append("[Layout] could not read the found characters; everyone is Unknown.")
+            self._layout.answer({})
+            return
+        settings = QSettings(SETTINGS_ORG, SETTINGS_APP)
+        was = self._status.text()
+        self._status.setText("Waiting for Who's who…")
+        dlg = CastPickerDialog(self._image, found, AppSettings().get("forge_api_url"),
+                               settings.value(_KEY_CAST_FILE, ""), self)
+        if dlg.exec() == QDialog.Accepted:
+            if dlg.chosen_file():
+                settings.setValue(_KEY_CAST_FILE, dlg.chosen_file())
+            self._layout.answer(dlg.picks())
+            self._status.setText(was)
+        else:
+            self._layout.answer(None)
+            self._status.setText("Stopping…")
 
     def _on_log(self, line: str):
         self._unplaced += UNPLACED in line

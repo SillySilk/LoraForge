@@ -4,10 +4,12 @@ Mirrors core.joycaption.JoyCaptionProcess. JoyCaption can't place boxes, so it i
 refused before anything loads; models the box test (2026-12-13 spike) found
 unusable join it in LAYOUT_REFUSED_MODELS.
 """
+import json
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Signal
 
+from core.moss_cast import STOP, WHO_IS_WHO
 from utils.proc import apply_no_window
 
 JOYCAPTION_ID = "fancyfeast/llama-joycaption-beta-one-hf-llava"
@@ -65,10 +67,12 @@ def build_layout_args(script: str, image: str, out: str, model_id: str = "",
 class MossLayoutProcess(QObject):
     log_line = Signal(str)
     finished = Signal(bool)  # True = layout written
+    pick_needed = Signal(str)  # the run waits at Who's who; the found characters' file
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._process = None
+        self._partial = ""     # output after the last line break, kept for the next read
 
     def start(self, sdscripts_path: str, image: str, out: str, model_id: str = "",
               cache_dir: str = "", omit=(), think_find: bool = False, recheck: str = "",
@@ -84,6 +88,7 @@ class MossLayoutProcess(QObject):
         args = build_layout_args(script, image, out, model_id, cache_dir, omit,
                                  extra["gguf_model"], extra["gguf_mmproj"],
                                  extra["llama_server"], think_find, recheck, canvas)
+        self._partial = ""
         self._process = QProcess(self)
         apply_no_window(self._process)
         self._process.setProcessChannelMode(QProcess.MergedChannels)
@@ -109,12 +114,29 @@ class MossLayoutProcess(QObject):
     def _on_read(self):
         if not self._process:
             return
-        text = bytes(self._process.readAllStandardOutput()).decode("utf-8", errors="replace")
-        for line in text.splitlines():
-            if line.strip():
+        text = self._partial + bytes(self._process.readAllStandardOutput()).decode(
+            "utf-8", errors="replace")
+        lines = text.split("\n")
+        self._partial = lines.pop()
+        for line in lines:
+            line = line.rstrip("\r")
+            if line.startswith(WHO_IS_WHO):
+                self.pick_needed.emit(line[len(WHO_IS_WHO):].strip())
+            elif line.strip():
                 self.log_line.emit(line)
 
+    def answer(self, picks):
+        """Let a run waiting at Who's who go on with `picks` ({n: pick}), or stop it (None)."""
+        if not self.is_running():
+            return
+        line = STOP if picks is None else json.dumps({str(n): p for n, p in picks.items()},
+                                                     ensure_ascii=False)
+        self._process.write((line + "\n").encode("utf-8"))
+
     def _on_finished(self, exit_code: int, _status):
+        if self._partial.strip():
+            self.log_line.emit(self._partial)
+        self._partial = ""
         ok = exit_code == 0
         self.log_line.emit("[Layout] Finished." if ok else f"[Layout] Failed (exit code {exit_code}).")
         self.finished.emit(ok)

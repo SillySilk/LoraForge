@@ -40,3 +40,10 @@ def picks_for(pick, names_boxes) -> dict:
         return {}
     answer = pick(found_list(names_boxes)) or {}
     return {int(n) - 1: p for n, p in answer.items() if 1 <= int(n) <= len(names_boxes)}
+
+
+# The run script prints this, then the found file's path, and waits for one line on stdin:
+# the picks as JSON ({"1": {...}}), or STOP. Kept here, not in the Qt process module,
+# because the script runs in the backend's Python, which has no PySide6.
+WHO_IS_WHO = "[Layout] WHO_IS_WHO "
+STOP = "STOP"

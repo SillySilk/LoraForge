@@ -186,6 +186,7 @@ def parse_panel_caption(text: str) -> dict:
 
 import re
 
+from core.moss_cast import known_line, known_tag, outfit_prompt, picks_for
 from core.moss_layout import (BOX_TOKENS, FIND_TOKENS, SUMMARY_TOKENS, _crop, _inside_share,
                               _read_text, _rules, _text_caption, build_draft, canvas_size,
                               character_looks_prompt, drop_quoting, merge_text, quoted,
@@ -298,7 +299,7 @@ def make_panel_layout(image, ask, kind: str, omit=frozenset(), log=print, pick=N
     panels = [b for b in (to_canvas_box(f, width, height) for f in found) if b]
     if len(panels) < 2:
         log(f"[Layout] found fewer than two {one}s; making a single layout.")
-        return make_layout(image, ask, omit, log)
+        return make_layout(image, ask, omit, log, pick=pick)
     panels = [panels[i] for i in reading_order(panels)]
     phrases = [place_phrase(b, panels, width, height, kind) for b in panels]
     log(f"[Layout] {len(panels)} {one}s: " + "; ".join(phrases))
@@ -312,6 +313,9 @@ def make_panel_layout(image, ask, kind: str, omit=frozenset(), log=print, pick=N
     if "characters" in omit:
         names = [f"Character {n}" for n in range(1, len(cast) + 1)]
     boxes = [to_canvas_box(c["bbox_2d"], width, height) for c in cast]
+    known = picks_for(pick, list(zip(names, boxes)))
+    for i, p in known.items():
+        names[i] = known_tag(p)
     changing = [n for n, c in zip(names, cast) if not c["same_outfit"]]
 
     texts = []
@@ -321,7 +325,14 @@ def make_panel_layout(image, ask, kind: str, omit=frozenset(), log=print, pick=N
     said = omit | {"text"} if words else omit
 
     lines = []
-    for name, box, c in zip(names, boxes, cast):
+    for i, (name, box, c) in enumerate(zip(names, boxes, cast)):
+        if i in known:
+            outfit = ""
+            if c["same_outfit"] and box is not None:
+                outfit = drop_quoting(clean_caption(ask(_crop(image, box, width, height),
+                                                        outfit_prompt(name), BOX_TOKENS)), words)
+            lines.append(known_line(known[i], outfit))
+            continue
         if box is None:
             log(f"[Layout] {name}'s box was too small to describe how they look.")
             continue

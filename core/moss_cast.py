@@ -1,0 +1,42 @@
+"""Characters picked from a MOSS cast file (.jbcast) for a layout (pure; no Qt).
+
+The "Who's who" screen shows the characters a layout found; the user may name any of
+them from a cast file. A picked character goes by their initials, "(MM)", in every box,
+and their main-caption line is their saved description, as the extension writes it
+("(MM) Mandy McKay, ..."). Anyone not picked is Unknown and described from the picture
+(maintainer decision 2026-12-20: never guessed).
+
+`pick(found) -> {n: {"abbr", "name", "description"}}` is the callback a layout calls with
+found_list(...); it returns only the picked characters, keyed by their number.
+"""
+
+
+def found_list(names_boxes) -> list:
+    """[{"n", "name", "bbox"}] for the picker, numbered from 1 in the order given."""
+    return [{"n": n, "name": name, "bbox": box} for n, (name, box) in enumerate(names_boxes, 1)]
+
+
+def known_tag(p: dict) -> str:
+    return f"({p['abbr']})"
+
+
+def known_line(p: dict, outfit: str = "") -> str:
+    """Their main-caption line: the saved description, then what they wear here."""
+    line = f"{known_tag(p)} {p['name']}, {p['description'].strip()}"
+    return f"{line} {outfit.strip()}" if outfit.strip() else line
+
+
+def outfit_prompt(name: str) -> str:
+    # Saved descriptions rarely cover clothing, so it is read from the picture.
+    return (f'In one sentence, say only what {name} wears in this crop, or how undressed '
+            f'they are, starting with "They wear" or "They are". Do not describe their body, '
+            f'face, pose or the setting. If anyone else is partly in the crop, describe only '
+            f'{name}. Describe nudity plainly; never skip or soften it.')
+
+
+def picks_for(pick, names_boxes) -> dict:
+    """The picker's answer as {index from 0: pick}; {} without a picker."""
+    if pick is None or not names_boxes:
+        return {}
+    answer = pick(found_list(names_boxes)) or {}
+    return {int(n) - 1: p for n, p in answer.items() if 1 <= int(n) <= len(names_boxes)}

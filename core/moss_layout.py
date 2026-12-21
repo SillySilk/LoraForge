@@ -11,6 +11,8 @@ import math
 import re
 from collections import Counter
 
+from core.moss_cast import known_line, known_tag, outfit_prompt, picks_for
+
 MIN_SIDE = 1280   # the canvas's shorter side, in pixels (maintainer decision 2026-12-14)
 MIN_BOX_PX = 24          # a box narrower or shorter than this on the canvas is dropped
 MAX_ITEMS = 24
@@ -839,6 +841,16 @@ def recheck_text(image, draft: dict, ask, omit=frozenset(), log=print):
     return out
 
 
+def _apply_picks(pick, names: dict, boxes: dict) -> dict:
+    """Ask the picker who is who; picked characters' names become their initials in `names`.
+    Returns id -> pick for the picked ones."""
+    keys = list(names)
+    picks = picks_for(pick, [(names[k], boxes[k]) for k in keys])
+    for i, p in picks.items():
+        names[keys[i]] = known_tag(p)
+    return {keys[i]: p for i, p in picks.items()}
+
+
 def make_layout(image, ask, omit=frozenset(), log=print, think_find=False, pick=None):
     """The two passes: find and box things, then describe each box and the whole
     picture. `ask(image, prompt, max_tokens) -> str` is the describe model; `omit` holds
@@ -896,6 +908,7 @@ def make_layout(image, ask, omit=frozenset(), log=print, think_find=False, pick=
     names = character_names(boxed, omit)
     order = {k: n for n, k in enumerate(names)}   # characters listed left to right
     boxed.sort(key=lambda eb: order.get(id(eb), -1))
+    known = _apply_picks(pick, names, {id(eb): eb[1] for eb in boxed})
 
     # Boxed words live in their text box only: repeated in another caption, the generator
     # draws them a second time outside it.
@@ -915,7 +928,12 @@ def make_layout(image, ask, omit=frozenset(), log=print, think_find=False, pick=
         if not caption:
             log(f"[Layout] no caption for {entry['name']}; box left out.")
             continue
-        if id(eb) in names:
+        if id(eb) in known:
+            caption = with_name(caption, names[id(eb)])
+            outfit = drop_quoting(clean_caption(ask(crop, outfit_prompt(names[id(eb)]),
+                                                    BOX_TOKENS)), words)
+            cast_looks.append(known_line(known[id(eb)], outfit))
+        elif id(eb) in names:
             caption = with_name(caption, names[id(eb)])
             looks = clean_caption(ask(crop, character_looks_prompt(names[id(eb)], said),
                                      BOX_TOKENS))

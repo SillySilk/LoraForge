@@ -368,7 +368,7 @@ def test_nearby_text_merges_into_one_quoted_box():
         '{"label":"text","name":"tag","bbox_2d":[500,800,700,860],"text":"Exit"}]')
     d = ml.make_layout(_image(), ask)
     texts = [i for i in d["items"] if i["label"] == "text"]
-    assert sorted(i["text"] for i in texts) == ['"Exit"', '"HOT\nSOUP"']
+    assert sorted(i["text"] for i in texts) == ['"Exit"', '"HOT SOUP"']
     sign = next(i for i in texts if "HOT" in i["text"])
     assert sign["bbox"][1] < sign["bbox"][3] and sign["bbox"][3] >= ml.to_canvas_box(
         [500, 180, 900, 240], d["width"], d["height"])[3]
@@ -699,3 +699,10 @@ def test_recheck_panel_numbers_survive_an_uncaptioned_panel():
     ml.recheck_text(_image(1000, 1000), d, ask, log=lambda m: None)
     crop = next(p for p in ask.prompts if p.startswith("This crop shows"))
     assert "It is in Panel 3 (the right third of the page)" in crop
+
+
+def test_text_field_is_one_line():
+    # MOSS wraps the words to fit the box; line breaks made it jam words together
+    assert ml.quoted("HOT\nSOUP\n  TODAY") == '"HOT SOUP TODAY"'
+    assert ml.quoted('"Well-\nknown  shop"') == '"Well-known shop"'
+    assert ml.quoted("Wait -\nwhat?") == '"Wait - what?"'

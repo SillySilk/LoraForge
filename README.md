@@ -14,7 +14,7 @@
 **Point it at a folder of images, name your character, hit Train.**
 No subscriptions, no queues, no uploading your dataset to someone else's server.
 
-[**📖 Read the launch article on Civitai**](https://civitai.com/articles/31944) · [**🧩 Companion: Animus Sorter**](https://github.com/SillySilk/AnimusSorter)
+[**🧩 Companion: Animus Sorter**](https://github.com/SillySilk/AnimusSorter)
 
 </div>
 

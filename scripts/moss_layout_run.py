@@ -20,6 +20,32 @@ def _backend_module():
     return mod
 
 
+class _Stopped(Exception):
+    """The user stopped the layout at Who's who."""
+
+
+def _who_is_who(out: str):
+    """The layout's pick callback: hand the found characters to the app and wait for its
+    answer on stdin (core.moss_cast.WHO_IS_WHO), so the model stays loaded meanwhile."""
+    from core.moss_cast import STOP, WHO_IS_WHO
+
+    def pick(found):
+        path = Path(out + ".cast.json")
+        path.write_text(json.dumps(found, ensure_ascii=False), encoding="utf-8")
+        print(WHO_IS_WHO + str(path), flush=True)
+        raw = sys.stdin.readline()
+        line = raw.strip()
+        if not raw or line == STOP:     # no input at all: the app is gone
+            raise _Stopped()
+        try:
+            picks = json.loads(line) if line else {}
+        except ValueError:
+            print("[Layout] could not read the Who's who answer; everyone is Unknown.", flush=True)
+            picks = {}
+        return {int(n): p for n, p in picks.items()} if isinstance(picks, dict) else {}
+    return pick
+
+
 def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument("image")
@@ -33,12 +59,14 @@ def main() -> int:
     p.add_argument("--no_4bit", action="store_true")
     p.add_argument("--think_find", action="store_true", help="have the model note what is there before placing boxes")
     p.add_argument("--recheck", default="", help="a layout JSON whose text is found and read again")
+    p.add_argument("--canvas", default="auto", choices=("auto", "single", "multi_panel", "collage"),
+                   help="what kind of picture; auto asks the model first")
     p.add_argument("--max_time", type=float, default=300.0)  # per answer; quality over speed
     args = p.parse_args()
 
     if ROOT not in sys.path:
         sys.path.append(ROOT)
-    from core.moss_layout import make_layout, recheck_text
+    from core.moss_layout import layout_for, recheck_text
     from PIL import Image
 
     image_path = Path(args.image)
@@ -63,10 +91,13 @@ def main() -> int:
             current = json.loads(Path(args.recheck).read_text(encoding="utf-8"))
             draft = recheck_text(image, current, backend.ask, omit=omit, log=log)
         else:
-            draft = make_layout(image, backend.ask, omit=omit, log=log,
-                                think_find=args.think_find)
+            draft = layout_for(image, backend.ask, canvas=args.canvas, omit=omit, log=log,
+                               think_find=args.think_find, pick=_who_is_who(args.out))
     except be.BackendError as e:
         print(f"[Layout] ERROR: {e}", flush=True)
+        return 1
+    except _Stopped:
+        print("[Layout] stopped at Who's who.", flush=True)
         return 1
     finally:
         backend.close()

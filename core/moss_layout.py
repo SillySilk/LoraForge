@@ -11,6 +11,8 @@ import math
 import re
 from collections import Counter
 
+from core.moss_cast import known_line, known_tag, outfit_prompt, picks_for
+
 MIN_SIDE = 1280   # the canvas's shorter side, in pixels (maintainer decision 2026-12-14)
 MIN_BOX_PX = 24          # a box narrower or shorter than this on the canvas is dropped
 MAX_ITEMS = 24
@@ -167,13 +169,17 @@ def character_box_prompt(name: str, omit=frozenset(), others=()) -> str:
             + with_whom + FRANK + _box_rules(omit))
 
 
-def character_looks_prompt(name: str, omit=frozenset()) -> str:
+def character_looks_prompt(name: str, omit=frozenset(), clothing: bool = True) -> str:
     """How one character looks, from their own crop, for their line in the main caption
     (maintainer decision 2026-12-16): every boxed character is described there by name,
     so boxes can be moved and re-posed and the main caption still says who is who."""
-    looks = ("only what they wear, or how undressed they are; do not describe their physical "
-             "features (hair, skin, eyes, face, build or age)" if "characters" in omit
-             else "their build, skin, hair, face and clothing, or how undressed they are")
+    if not clothing:        # their outfit changes, so each panel says what they wear
+        looks = "their build, skin, hair and face; do not describe their clothing"
+    elif "characters" in omit:
+        looks = ("only what they wear, or how undressed they are; do not describe their "
+                 "physical features (hair, skin, eyes, face, build or age)")
+    else:
+        looks = "their build, skin, hair, face and clothing, or how undressed they are"
     return (f'Here is {name}, cropped from a larger picture. In one or two sentences starting '
             f'with "{name}", describe how {name} looks: {looks}. Do not say what they are '
             f'doing, their pose or expression, or where they are, and do not describe the '
@@ -219,14 +225,14 @@ def box_prompt(label: str, name: str, omit=frozenset(), others=()) -> str:
             f"lists." + FRANK + _box_rules(omit))
 
 
-def text_box_prompt(text: str, omit=frozenset()) -> str:
+def text_box_prompt(text: str, omit=frozenset(), where: str = "") -> str:
     # The words go in the item's own text field; the caption is only how they look.
     looks = "font or lettering style, size" if "color" in omit else "font or lettering style, size, colour"
     return (f'This crop shows the words {quoted(text)}. In one or two sentences, describe how that '
             f'lettering looks ({looks}) and exactly where it is placed: what it is written on, '
             f'which part of that thing it is on, and whether it is straight, tilted, curved, '
             f'vertical or stacked in lines. Do not quote or repeat the words themselves.'
-            + _box_rules(omit))
+            + _box_rules(omit) + (" " + where if where else ""))
 
 
 def unquoted(text: str) -> str:
@@ -719,12 +725,13 @@ def _place_text(image, ask, listed: list, boxed: list, width: int, height: int, 
     return [eb for eb in boxed if eb[0]["label"] != "text"] + texts
 
 
-def _text_caption(ask, image, box, width: int, height: int, words: str, omit, log) -> str:
+def _text_caption(ask, image, box, width: int, height: int, words: str, omit, log,
+                  where: str = "") -> str:
     """How a piece of text looks and what it sits on, from a crop wide enough to show that.
     Never empty: text always gets its box."""
     from core.caption_clean import clean_caption
     crop = _crop(image, box, width, height, margin=0.5)
-    said = clean_caption(ask(crop, text_box_prompt(words, omit), BOX_TOKENS))
+    said = clean_caption(ask(crop, text_box_prompt(words, omit, where), BOX_TOKENS))
     caption = strip_words(said, words) or said
     if not caption:
         log(f"[Layout] the model did not describe {quoted(words)}; boxed without a description.")
@@ -742,14 +749,9 @@ def _read_text(ask, crop, words: str) -> str:
     return unquoted(data["text"])
 
 
-def recheck_text(image, draft: dict, ask, omit=frozenset(), log=print):
-    """The draft with its text boxes found and read again, and everything else left as it
-    is (so hand edits survive). Text boxes already there are read again too: one with no
-    writing in it goes, and one whose words were right keeps its caption. None, with the
-    reason logged, when the recheck fails."""
-    omit = frozenset(omit) - {"text"}     # asking for the text overrides leaving it out
-    width, height = draft["width"], draft["height"]
-    old = [i for i in draft["items"] if i["label"] == "text"]
+def find_text(image, ask, width: int, height: int, log=print):
+    """Every piece of writing, from a text-only look at the whole picture and four close-ups,
+    as entry-box pairs on the canvas (not yet merged). None when no look gave an answer."""
     boxed, replies = [], 0
     for n, (view, where) in enumerate(_text_views(image), 1):
         log(f"[Layout] looking for text ({n}/5)…")
@@ -760,7 +762,42 @@ def recheck_text(image, draft: dict, ask, omit=frozenset(), log=print):
             continue
         replies += 1
         boxed = _add_unseen(boxed, _seen_text(found, where, width, height))
-    if not replies:
+    return boxed if replies else None
+
+
+# A panel box's caption, "Panel 2, the top right of the page: ...", or with no description
+# "Panel 2, the top right of the page."
+_PANEL_ITEM = re.compile(r"^(Panel|Vignette) (\d+), ([^:]*?)(?::|\.?$)")
+
+
+def _panel_context(draft: dict):
+    """box -> where-words for a text caption: on a panel or collage layout, which panel the
+    box is in (read back from the panel boxes' own captions); elsewhere ""."""
+    kind = draft["summary"].get("canvas")
+    panels = []
+    for i in draft["items"]:
+        m = _PANEL_ITEM.match(i["caption"]) if i["label"] == "object" else None
+        if m:
+            panels.append((int(m.group(2)), i["bbox"], m.group(3)))
+    if kind not in ("multi_panel", "collage") or not panels:
+        return lambda box: ""
+    from core.moss_panels import panel_where
+    panels.sort()
+    numbers = [n for n, _, _ in panels]
+    boxes, phrases = [b for _, b, _ in panels], [p for _, _, p in panels]
+    return lambda box: panel_where(box, boxes, phrases, [], kind, numbers)
+
+
+def recheck_text(image, draft: dict, ask, omit=frozenset(), log=print):
+    """The draft with its text boxes found and read again, and everything else left as it
+    is (so hand edits survive). Text boxes already there are read again too: one with no
+    writing in it goes, and one whose words were right keeps its caption. None, with the
+    reason logged, when the recheck fails."""
+    omit = frozenset(omit) - {"text"}     # asking for the text overrides leaving it out
+    width, height = draft["width"], draft["height"]
+    old = [i for i in draft["items"] if i["label"] == "text"]
+    boxed = find_text(image, ask, width, height, log)
+    if boxed is None:
         log("[Layout] the text recheck failed; the layout is unchanged.")
         return None
     boxed = _add_unseen(merge_text(boxed), [
@@ -768,6 +805,7 @@ def recheck_text(image, draft: dict, ask, omit=frozenset(), log=print):
         for i in old])
     boxed.sort(key=lambda eb: (eb[1][1], eb[1][0]))
 
+    where = _panel_context(draft)
     texts = []
     for n, (entry, box) in enumerate(boxed, 1):
         crop = _crop(image, box, width, height)
@@ -781,7 +819,8 @@ def recheck_text(image, draft: dict, ask, omit=frozenset(), log=print):
         if same:
             item = {**same, "bbox": box}
         else:
-            caption = _text_caption(ask, image, box, width, height, words, omit, log)
+            caption = _text_caption(ask, image, box, width, height, words, omit, log,
+                                    where=where(box))
             item = {"label": "text", "caption": caption, "bbox": box, "text": quoted(words)}
         texts.append(item)
         log(f"[Layout] ({n}/{len(boxed)}) text: {quoted(words)}")
@@ -805,7 +844,17 @@ def recheck_text(image, draft: dict, ask, omit=frozenset(), log=print):
     return out
 
 
-def make_layout(image, ask, omit=frozenset(), log=print, think_find=False):
+def _apply_picks(pick, names: dict, boxes: dict) -> dict:
+    """Ask the picker who is who; picked characters' names become their initials in `names`.
+    Returns id -> pick for the picked ones."""
+    keys = list(names)
+    picks = picks_for(pick, [(names[k], boxes[k]) for k in keys])
+    for i, p in picks.items():
+        names[keys[i]] = known_tag(p)
+    return {keys[i]: p for i, p in picks.items()}
+
+
+def make_layout(image, ask, omit=frozenset(), log=print, think_find=False, pick=None):
     """The two passes: find and box things, then describe each box and the whole
     picture. `ask(image, prompt, max_tokens) -> str` is the describe model; `omit` holds
     OMIT_KEYS to leave out. With `think_find` the model first notes who and what is in
@@ -862,6 +911,7 @@ def make_layout(image, ask, omit=frozenset(), log=print, think_find=False):
     names = character_names(boxed, omit)
     order = {k: n for n, k in enumerate(names)}   # characters listed left to right
     boxed.sort(key=lambda eb: order.get(id(eb), -1))
+    known = _apply_picks(pick, names, {id(eb): eb[1] for eb in boxed})
 
     # Boxed words live in their text box only: repeated in another caption, the generator
     # draws them a second time outside it.
@@ -881,7 +931,12 @@ def make_layout(image, ask, omit=frozenset(), log=print, think_find=False):
         if not caption:
             log(f"[Layout] no caption for {entry['name']}; box left out.")
             continue
-        if id(eb) in names:
+        if id(eb) in known:
+            caption = with_name(caption, names[id(eb)])
+            outfit = drop_quoting(clean_caption(ask(crop, outfit_prompt(names[id(eb)]),
+                                                    BOX_TOKENS)), words)
+            cast_looks.append(known_line(known[id(eb)], outfit))
+        elif id(eb) in names:
             caption = with_name(caption, names[id(eb)])
             looks = clean_caption(ask(crop, character_looks_prompt(names[id(eb)], said),
                                      BOX_TOKENS))
@@ -929,3 +984,43 @@ def reference_data_url(image_path: str, width: int, height: int) -> str:
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=92)
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+# ---- what kind of picture, before anything is boxed -------------------------
+
+CANVAS_TOKENS = 256
+CANVAS_PROMPT = (
+    'Is this picture a single scene, a multi-panel comic page, or a collage? A multi-panel page '
+    'is split into separate framed panels with borders or gutters between them, read in order. '
+    'A collage puts several separate scenes or vignettes on one canvas, blended together without '
+    'hard frames. Anything else, including a single scene with an inset or a border, is single.\n'
+    'Reply with JSON only: {"canvas": "single" | "multi_panel" | "collage"}.')
+
+
+def parse_canvas_reply(text: str) -> str:
+    """The canvas a check reply names; "single" when it names none of CANVASES."""
+    try:
+        data = extract_json(text)
+    except LayoutError:
+        return "single"
+    value = data.get("canvas") if isinstance(data, dict) else None
+    return value if value in CANVASES else "single"
+
+
+def layout_for(image, ask, canvas: str = "auto", omit=frozenset(), log=print,
+               think_find: bool = False, pick=None):
+    """The layout for a picture of any kind. With canvas "auto" the model says first whether
+    it is a single scene, a multi-panel page or a collage; otherwise that is taken as given.
+    Panels and collages go to core.moss_panels."""
+    if canvas == "auto":
+        canvas = parse_canvas_reply(ask(image, CANVAS_PROMPT, CANVAS_TOKENS))
+        log(f"[Layout] this picture is: {canvas}")
+    elif canvas not in CANVASES:
+        raise ValueError(f"unknown canvas {canvas!r}; expected auto or one of {CANVASES}")
+    if canvas in ("multi_panel", "collage"):
+        from core.moss_panels import make_panel_layout
+        return make_panel_layout(image, ask, canvas, omit=omit, log=log, pick=pick)
+    draft = make_layout(image, ask, omit=omit, log=log, think_find=think_find, pick=pick)
+    if draft is not None:
+        draft["summary"]["canvas"] = "single"
+    return draft

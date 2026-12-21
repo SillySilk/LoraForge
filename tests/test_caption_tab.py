@@ -355,3 +355,63 @@ def test_recheck_text_hands_over_the_edited_layout_and_reports(tmp_path, monkeyp
     finally:
         tab._cleanup()
         _reset_style(tab)
+
+
+def test_canvas_choice_passed_and_remembered(tmp_path, monkeypatch):
+    tab = ct.CaptionTab()
+    assert tab._canvas.currentData() == "auto"
+    tab._style.setCurrentIndex(tab._style.findData("moss-layout"))
+    try:
+        seen = {}
+        monkeypatch.setattr(ct, "read_describe_defaults", lambda: ("Qwen/Qwen3.5-4B", "", "Q"))
+        monkeypatch.setattr(tab._layout, "start", lambda *a, **k: seen.update(k))
+        tab.set_sdscripts_path(str(tmp_path))
+        tab.load_image(str(_png(tmp_path / "q.png")))
+        tab._canvas.setCurrentIndex(tab._canvas.findData("collage"))
+        tab._start()
+        assert seen["canvas"] == "collage"
+        assert ct.CaptionTab()._canvas.currentData() == "collage"
+    finally:
+        tab._canvas.setCurrentIndex(0)
+        tab._cleanup()
+        _reset_style(tab)
+
+
+def test_who_is_who_opens_picker_and_answers(tmp_path, monkeypatch):
+    import json
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QDialog
+    from core.settings import SETTINGS_APP, SETTINGS_ORG
+    found = tmp_path / "o.json.cast.json"
+    found.write_text(json.dumps([{"n": 1, "name": "Woman1", "bbox": [0, 0, 10, 10]}]), encoding="utf-8")
+    mandy = {"abbr": "MM", "name": "Mandy", "description": "Tall."}
+    opened = {}
+
+    class _Dialog:
+        def __init__(self, image, f, url, last_file, parent=None):
+            opened.update(found=f, last_file=last_file)
+
+        def exec(self):
+            return QDialog.Accepted
+
+        def picks(self):
+            return {1: mandy}
+
+        def chosen_file(self):
+            return "b.jbcast"
+
+    tab = ct.CaptionTab()
+    tab.load_image(str(_png(tmp_path / "q.png")))
+    answers = []
+    monkeypatch.setattr(ct, "CastPickerDialog", _Dialog)
+    monkeypatch.setattr(tab._layout, "answer", answers.append)
+    try:
+        tab._layout.pick_needed.emit(str(found))
+        assert opened["found"][0]["name"] == "Woman1"
+        assert answers == [{1: mandy}]
+        assert QSettings(SETTINGS_ORG, SETTINGS_APP).value("caption_tab/cast_file") == "b.jbcast"
+        _Dialog.exec = lambda self: QDialog.Rejected
+        tab._layout.pick_needed.emit(str(found))
+        assert answers[-1] is None
+    finally:
+        tab._cleanup()

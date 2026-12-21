@@ -42,3 +42,61 @@ def test_build_layout_args_think_find():
 def test_build_layout_args_recheck():
     assert "--recheck=c.json" in mp.build_layout_args("s.py", "a.png", "o.json", recheck="c.json")
     assert not any(a.startswith("--recheck") for a in mp.build_layout_args("s.py", "a.png", "o.json"))
+
+
+def test_build_layout_args_canvas():
+    assert not any(a.startswith("--canvas") for a in mp.build_layout_args("s.py", "i.png", "o.json"))
+    args = mp.build_layout_args("s.py", "i.png", "o.json", canvas="collage")
+    assert "--canvas=collage" in args
+
+
+class _FakeProc:
+    def __init__(self, *chunks):
+        self.chunks, self.written = list(chunks), []
+
+    def readAllStandardOutput(self):
+        return self.chunks.pop(0).encode("utf-8") if self.chunks else b""
+
+    def write(self, data):
+        self.written.append(bytes(data))
+
+    def state(self):
+        from PySide6.QtCore import QProcess
+        return QProcess.Running
+
+
+def _proc(*chunks):
+    from core.moss_cast import WHO_IS_WHO
+    p = mp.MossLayoutProcess()
+    p._process = _FakeProc(*(c.replace("MARK", WHO_IS_WHO) for c in chunks))
+    logs, asks = [], []
+    p.log_line.connect(logs.append)
+    p.pick_needed.connect(asks.append)
+    return p, logs, asks
+
+
+def test_marker_emits_pick_needed():
+    p, logs, asks = _proc("[Layout] 3 panels\nMARKC:/w/o.json.cast", ".json\n[Layout] more\n")
+    p._on_read()
+    p._on_read()
+    assert asks == ["C:/w/o.json.cast.json"]
+    assert logs == ["[Layout] 3 panels", "[Layout] more"]
+
+
+def test_answer_writes_json_line():
+    p, _, _ = _proc()
+    p.answer({1: {"abbr": "MM", "name": "Mandy", "description": "Tall."}})
+    assert p._process.written == [b'{"1": {"abbr": "MM", "name": "Mandy", "description": "Tall."}}\n']
+
+
+def test_answer_none_writes_stop():
+    p, _, _ = _proc()
+    p.answer(None)
+    assert p._process.written == [b"STOP\n"]
+
+
+def test_marker_after_a_progress_bar_fragment():
+    p, logs, asks = _proc("Loading 50%|#####     |\rMARKC:/o.cast.json\n")
+    p._on_read()
+    assert asks == ["C:/o.cast.json"]
+    assert logs == ["Loading 50%|#####     |"]

@@ -622,3 +622,80 @@ def test_text_keeps_its_box_without_a_description_and_asks_for_placement():
     d = ml.make_layout(_image(), ask, log=lambda m: None)
     assert d["items"][0]["text"] == '"OPEN"' and d["items"][0]["caption"]
     assert "exactly where it is placed" in _box_prompts(ask)[0]
+
+
+def test_recheck_keeps_panel_context():
+    ask = _TextAsk([_found(([700, 100, 900, 200], "HI"))], {"HI": "HI"})
+    items = [{"label": "object", "caption": "Panel 1, the left half of the page: Mandy waves.",
+              "bbox": [0, 0, 640, 1280]},
+             {"label": "object", "caption": "Panel 2, the right half of the page: Jack nods.",
+              "bbox": [640, 0, 1280, 1280]}]
+    d = {"width": 1280, "height": 1280, "bbox_coord_space": "abs", "bbox_format": "xyxy",
+         "summary": {"caption": "A comic page.", "canvas": "multi_panel"}, "items": items}
+    out = ml.recheck_text(_image(1000, 1000), d, ask, log=lambda m: None)
+    crop = next(p for p in ask.prompts if p.startswith("This crop shows"))
+    assert "It is in Panel 2 (the right half of the page)" in crop
+    assert ml.validate_draft(out) == ""
+
+
+# ---- canvas check -----------------------------------------------------------
+
+def test_parse_canvas_reply_unknown_is_single():
+    assert ml.parse_canvas_reply('{"canvas": "multi_panel"}') == "multi_panel"
+    assert ml.parse_canvas_reply('{"canvas": "poster"}') == "single"
+    assert ml.parse_canvas_reply("no idea") == "single"
+
+
+class _CanvasAsk(_FakeAsk):
+    def __init__(self, canvas):
+        super().__init__('[{"label":"character","name":"cook","bbox_2d":[100,100,500,900]}]')
+        self.canvas = canvas
+
+    def __call__(self, image, prompt, max_tokens):
+        if prompt.startswith("Is this picture"):
+            self.prompts.append(prompt)
+            return '{"canvas": "%s"}' % self.canvas
+        if prompt.startswith("Box every"):
+            self.prompts.append(prompt)
+            return '{"panels": [{"bbox_2d": [0,0,500,1000]}, {"bbox_2d": [500,0,1000,1000]}]}'
+        if prompt.startswith("List every character"):
+            self.prompts.append(prompt)
+            return '{"cast": []}'
+        if prompt.startswith("Describe this whole comic"):
+            self.prompts.append(prompt)
+            return '{"frame": "Black borders.", "caption": "A quiet day."}'
+        return super().__call__(image, prompt, max_tokens)
+
+
+def test_layout_for_auto_routes_panels():
+    d = ml.layout_for(_image(), _CanvasAsk("multi_panel"), log=lambda m: None)
+    assert d["summary"]["canvas"] == "multi_panel"
+    assert d["summary"]["caption"].startswith("A comic page with two panels.")
+
+
+def test_layout_for_auto_single_keeps_checked_canvas():
+    d = ml.layout_for(_image(), _CanvasAsk("single"), log=lambda m: None)
+    assert d["summary"]["canvas"] == "single"
+    assert any(i["label"] == "character" for i in d["items"])
+
+
+def test_layout_for_override_skips_check():
+    ask = _CanvasAsk("single")
+    d = ml.layout_for(_image(), ask, canvas="multi_panel", log=lambda m: None)
+    assert not any(p.startswith("Is this picture") for p in ask.prompts)
+    assert d["summary"]["canvas"] == "multi_panel"
+
+
+def test_recheck_panel_numbers_survive_an_uncaptioned_panel():
+    ask = _TextAsk([_found(([800, 100, 950, 200], "HI"))], {"HI": "HI"})
+    items = [{"label": "object", "caption": "Panel 1, the left third of the page: Mandy waves.",
+              "bbox": [0, 0, 420, 1280]},
+             {"label": "object", "caption": "Panel 2, the middle third of the page.",
+              "bbox": [430, 0, 850, 1280]},
+             {"label": "object", "caption": "Panel 3, the right third of the page: Jack: hi.",
+              "bbox": [860, 0, 1280, 1280]}]
+    d = {"width": 1280, "height": 1280, "bbox_coord_space": "abs", "bbox_format": "xyxy",
+         "summary": {"caption": "A comic page.", "canvas": "multi_panel"}, "items": items}
+    ml.recheck_text(_image(1000, 1000), d, ask, log=lambda m: None)
+    crop = next(p for p in ask.prompts if p.startswith("This crop shows"))
+    assert "It is in Panel 3 (the right third of the page)" in crop

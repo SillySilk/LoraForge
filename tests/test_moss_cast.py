@@ -65,6 +65,9 @@ class _PanelOutfitAsk(_PanelAsk):
         if prompt.startswith("In one sentence, say only what"):
             self.prompts.append(prompt)
             return "She wears a red coat."
+        if prompt.startswith("This is Panel"):
+            self.prompts.append(prompt)
+            return '{"caption": "(MM) waves at (JB).", "setting": "a warehouse"}'
         return super().__call__(image, prompt, max_tokens)
 
 
@@ -75,9 +78,10 @@ def test_panel_pick_outfit_only_when_same():
     ask = _PanelOutfitAsk(cast=cast)
     d = mpn.make_panel_layout(_image(), ask, "multi_panel", log=lambda m: None,
                               pick=lambda found: {1: MANDY, 2: jack})
-    lines = d["summary"]["caption"].split("\n")[1:]
-    assert lines == ["(MM) Mandy McKay, A tall woman with a black bob. She wears a red coat.",
-                     "(JB) Jack Black, A broad man."]
+    first = next(i for i in d["items"] if i["label"] == "object")["caption"]
+    assert first.endswith(": (MM) waves at (JB). (MM) Mandy McKay, A tall woman with a black "
+                          "bob. She wears a red coat. (JB) Jack Black, A broad man.")
+    assert "Mandy McKay" not in d["summary"]["caption"]
     panel = next(p for p in ask.prompts if p.startswith("This is Panel"))
     assert "(MM), (JB)" in panel and "Say what (JB) wears" in panel
 

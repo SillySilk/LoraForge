@@ -193,7 +193,7 @@ from core.moss_layout import (BOX_TOKENS, FIND_TOKENS, SUMMARY_TOKENS, _crop, _i
                               to_canvas_box, validate_draft, with_name)
 
 
-def panel_where(box, panels, phrases, names_in, kind: str) -> str:
+def panel_where(box, panels, phrases, names_in, kind: str, numbers=None) -> str:
     """For a text box's caption: which panel it is in (the one holding most of it), who is
     there, and what to say about its placement."""
     label = label_word(kind)
@@ -205,7 +205,8 @@ def panel_where(box, panels, phrases, names_in, kind: str) -> str:
     who = names_in[i] if i < len(names_in) else []
     there = (f", where {' and '.join(who) if len(who) < 3 else ', '.join(who[:-1]) + ' and ' + who[-1]}"
              f" {'is' if len(who) == 1 else 'are'}" if who else "")
-    return (f"It is in {label} {i + 1} ({phrases[i]}){there}. Say where in that "
+    number = numbers[i] if numbers else i + 1
+    return (f"It is in {label} {number} ({phrases[i]}){there}. Say where in that "
             f"{label.lower()} it is and, if it is a speech bubble or thought bubble, whose it is.")
 
 
@@ -320,7 +321,11 @@ def make_panel_layout(image, ask, kind: str, omit=frozenset(), log=print, pick=N
 
     texts = []
     if "text" not in omit:
-        texts = merge_text(find_text(image, ask, width, height, log) or [])
+        found_text = find_text(image, ask, width, height, log)
+        if found_text is None:
+            log("[Layout] the text search failed, so this layout has no text boxes; use "
+                "Recheck text to look again.")
+        texts = merge_text(found_text or [])
     words = [e["text"] for e, _ in texts]
     said = omit | {"text"} if words else omit
 

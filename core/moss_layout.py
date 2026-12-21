@@ -765,7 +765,9 @@ def find_text(image, ask, width: int, height: int, log=print):
     return boxed if replies else None
 
 
-_PANEL_ITEM = re.compile(r"^(Panel|Vignette) (\d+), (.+?):")
+# A panel box's caption, "Panel 2, the top right of the page: ...", or with no description
+# "Panel 2, the top right of the page."
+_PANEL_ITEM = re.compile(r"^(Panel|Vignette) (\d+), ([^:]*?)(?::|\.?$)")
 
 
 def _panel_context(draft: dict):
@@ -781,8 +783,9 @@ def _panel_context(draft: dict):
         return lambda box: ""
     from core.moss_panels import panel_where
     panels.sort()
+    numbers = [n for n, _, _ in panels]
     boxes, phrases = [b for _, b, _ in panels], [p for _, _, p in panels]
-    return lambda box: panel_where(box, boxes, phrases, [], kind)
+    return lambda box: panel_where(box, boxes, phrases, [], kind, numbers)
 
 
 def recheck_text(image, draft: dict, ask, omit=frozenset(), log=print):

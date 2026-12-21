@@ -684,3 +684,18 @@ def test_layout_for_override_skips_check():
     d = ml.layout_for(_image(), ask, canvas="multi_panel", log=lambda m: None)
     assert not any(p.startswith("Is this picture") for p in ask.prompts)
     assert d["summary"]["canvas"] == "multi_panel"
+
+
+def test_recheck_panel_numbers_survive_an_uncaptioned_panel():
+    ask = _TextAsk([_found(([800, 100, 950, 200], "HI"))], {"HI": "HI"})
+    items = [{"label": "object", "caption": "Panel 1, the left third of the page: Mandy waves.",
+              "bbox": [0, 0, 420, 1280]},
+             {"label": "object", "caption": "Panel 2, the middle third of the page.",
+              "bbox": [430, 0, 850, 1280]},
+             {"label": "object", "caption": "Panel 3, the right third of the page: Jack: hi.",
+              "bbox": [860, 0, 1280, 1280]}]
+    d = {"width": 1280, "height": 1280, "bbox_coord_space": "abs", "bbox_format": "xyxy",
+         "summary": {"caption": "A comic page.", "canvas": "multi_panel"}, "items": items}
+    ml.recheck_text(_image(1000, 1000), d, ask, log=lambda m: None)
+    crop = next(p for p in ask.prompts if p.startswith("This crop shows"))
+    assert "It is in Panel 3 (the right third of the page)" in crop

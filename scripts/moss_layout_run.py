@@ -33,8 +33,9 @@ def _who_is_who(out: str):
         path = Path(out + ".cast.json")
         path.write_text(json.dumps(found, ensure_ascii=False), encoding="utf-8")
         print(WHO_IS_WHO + str(path), flush=True)
-        line = sys.stdin.readline().strip()
-        if line == STOP:
+        raw = sys.stdin.readline()
+        line = raw.strip()
+        if not raw or line == STOP:     # no input at all: the app is gone
             raise _Stopped()
         try:
             picks = json.loads(line) if line else {}

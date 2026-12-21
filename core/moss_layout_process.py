@@ -5,6 +5,7 @@ refused before anything loads; models the box test (2026-12-13 spike) found
 unusable join it in LAYOUT_REFUSED_MODELS.
 """
 import json
+import re
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Signal
@@ -116,10 +117,9 @@ class MossLayoutProcess(QObject):
             return
         text = self._partial + bytes(self._process.readAllStandardOutput()).decode(
             "utf-8", errors="replace")
-        lines = text.split("\n")
+        lines = re.split(r"\r\n|\r|\n", text)     # progress bars redraw with a lone \r
         self._partial = lines.pop()
         for line in lines:
-            line = line.rstrip("\r")
             if line.startswith(WHO_IS_WHO):
                 self.pick_needed.emit(line[len(WHO_IS_WHO):].strip())
             elif line.strip():

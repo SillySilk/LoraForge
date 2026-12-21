@@ -230,3 +230,18 @@ def test_panel_where_names_panel_and_people():
     w = mp.panel_where([250, 10, 400, 100], panels, ["the left half", "the right half"],
                        [["Mandy"], ["Mandy", "Jack"]], "multi_panel")
     assert w.startswith("It is in Panel 2 (the right half), where Mandy and Jack are.")
+
+
+class _NoTextAsk(_PanelAsk):
+    def __call__(self, image, prompt, max_tokens):
+        if prompt.startswith("Find every piece of writing"):
+            self.prompts.append(prompt)
+            return "no idea"
+        return super().__call__(image, prompt, max_tokens)
+
+
+def test_failed_text_search_is_reported():
+    logs = []
+    d = mp.make_panel_layout(_image(), _NoTextAsk(), "multi_panel", log=logs.append)
+    assert d is not None
+    assert any("the text search failed" in m for m in logs)

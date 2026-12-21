@@ -93,3 +93,10 @@ def test_answer_none_writes_stop():
     p, _, _ = _proc()
     p.answer(None)
     assert p._process.written == [b"STOP\n"]
+
+
+def test_marker_after_a_progress_bar_fragment():
+    p, logs, asks = _proc("Loading 50%|#####     |\rMARKC:/o.cast.json\n")
+    p._on_read()
+    assert asks == ["C:/o.cast.json"]
+    assert logs == ["Loading 50%|#####     |"]

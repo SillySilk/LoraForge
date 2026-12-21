@@ -122,3 +122,28 @@ def test_send_layout_other_http_error(monkeypatch):
         raise _http_error(400)
     monkeypatch.setattr(forge_api, "_post", fake_post)
     assert forge_api.send_layout("http://f", _LAYOUT, "ball") == "Forge refused the layout: bad scene"
+
+
+def test_list_cast_files_ok(monkeypatch):
+    monkeypatch.setattr(forge_api, "_get", lambda api_url, path, **k: {"files": ["a.jbcast", "b.jbcast"]})
+    assert forge_api.list_cast_files("http://x") == (["a.jbcast", "b.jbcast"], "")
+
+
+def test_list_cast_files_unreachable(monkeypatch):
+    import urllib.error
+
+    def down(*a, **k):
+        raise urllib.error.URLError("refused")
+    monkeypatch.setattr(forge_api, "_get", down)
+    names, msg = forge_api.list_cast_files("http://x")
+    assert names == [] and "isn't reachable" in msg
+
+
+def test_read_cast_file_quotes_name(monkeypatch):
+    seen = []
+    monkeypatch.setattr(forge_api, "_get", lambda api_url, path, **k: seen.append(path) or {
+        "characters": [{"abbr": "MM", "name": "Mandy", "description": "Tall.", "tags": []},
+                       {"abbr": "", "name": "", "description": ""}]})
+    chars, msg = forge_api.read_cast_file("http://x", "Billy and Beverly.jbcast")
+    assert seen == ["/moss_layout/characters/file?name=Billy%20and%20Beverly.jbcast"]
+    assert chars == [{"abbr": "MM", "name": "Mandy", "description": "Tall."}] and msg == ""

@@ -123,3 +123,35 @@ def send_layout(api_url: str, draft: dict, scene_name: str, image_data_url: str 
     except (urllib.error.URLError, OSError, ValueError, KeyError):
         return f"Forge isn't reachable at {api_url}. Start Forge, then Send again."
     return ""
+
+
+def _cast_error(api_url: str, e) -> str:
+    if isinstance(e, urllib.error.HTTPError):
+        if e.code == 404:
+            return ("Forge's MOSS Layout extension is missing or out of date. "
+                    "Update it, then restart Forge.")
+        return f"Forge refused: {_http_detail(e)}"
+    return f"Forge isn't reachable at {api_url}. Start Forge to pick characters."
+
+
+def list_cast_files(api_url: str):
+    """(the MOSS Layout extension's cast file names, "") or ([], a message for the user)."""
+    try:
+        return [str(n) for n in _get(api_url, "/moss_layout/characters/files")["files"]], ""
+    except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError) as e:
+        return [], _cast_error(api_url, e)
+
+
+def read_cast_file(api_url: str, name: str):
+    """(the characters of one cast file as abbr/name/description, "") or ([], a message).
+    Characters without initials or a name are skipped: a layout can't refer to them."""
+    import urllib.parse
+    try:
+        data = _get(api_url, "/moss_layout/characters/file?name=" + urllib.parse.quote(name))
+        chars = data["characters"]
+    except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError) as e:
+        return [], _cast_error(api_url, e)
+    return [{"abbr": str(c["abbr"]).strip(), "name": str(c["name"]).strip(),
+             "description": str(c.get("description") or "").strip()}
+            for c in chars if isinstance(c, dict) and str(c.get("abbr") or "").strip()
+            and str(c.get("name") or "").strip()], ""

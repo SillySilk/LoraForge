@@ -168,7 +168,7 @@ def panel_caption_prompt(kind: str, n: int, where: str, cast_names, changing,
     return (f'This is {label} {n} ({where}) of a larger {page}. In one to three sentences, say '
             f'who is in this {one} and what each of them is doing: their pose, action and '
             f'expression, and anything they hold. Do not describe their hair, skin, eyes, face, '
-            f'build or age; the main caption covers those.{who}' + FRANK + _box_rules(omit)
+            f'build or age; their description is added after your sentences.{who}' + FRANK + _box_rules(omit)
             + ' Reply with JSON only: {"caption": the sentences' + setting + '}. ' + dress)
 
 
@@ -279,9 +279,23 @@ def _page_words(kind: str, phrases: list, frame: str) -> str:
     return " ".join(p for p in (head, frame, where) if p) + tail
 
 
+def _sentence(text: str) -> str:
+    text = text.strip()
+    return text if not text or text[-1] in ".!?\"'" else text + "."
+
+
+def _head_count(n: int, page: str) -> str:
+    """How many characters the page holds, without naming or describing them."""
+    if n == 0:
+        return ""
+    return (f"Exactly {number_word(n)} character{'s' if n > 1 else ''} appear{'' if n > 1 else 's'}"
+            f" on this {page}.")
+
+
 def make_panel_layout(image, ask, kind: str, omit=frozenset(), log=print, pick=None):
     """A multi_panel or collage layout: panel boxes in reading order, then text boxes, and a
-    main caption with the page layout, the setting and one line per character. Fewer than
+    main caption with the page layout, the setting and a head count. Each character's
+    description sits in the caption of every panel they are in. Fewer than
     two panels found: the single-picture layout instead. None, with the reason logged, when
     a pass fails."""
     from core.caption_clean import clean_caption
@@ -329,14 +343,17 @@ def make_panel_layout(image, ask, kind: str, omit=frozenset(), log=print, pick=N
     words = [e["text"] for e, _ in texts]
     said = omit | {"text"} if words else omit
 
-    lines = []
+    # Each character's description goes into every panel they are in, word for word, and
+    # never into the main caption: a cast list there leaks characters into panels they are
+    # not in (research, 2026-12-21).
+    lines = {}
     for i, (name, box, c) in enumerate(zip(names, boxes, cast)):
         if i in known:
             outfit = ""
             if c["same_outfit"] and box is not None:
                 outfit = drop_quoting(clean_caption(ask(_crop(image, box, width, height),
                                                         outfit_prompt(name), BOX_TOKENS)), words)
-            lines.append(known_line(known[i], outfit))
+            lines[name] = known_line(known[i], outfit)
             continue
         if box is None:
             log(f"[Layout] {name}'s box was too small to describe how they look.")
@@ -347,7 +364,7 @@ def make_panel_layout(image, ask, kind: str, omit=frozenset(), log=print, pick=N
         looks = drop_quoting(clean_caption(ask(crop, character_looks_prompt(
             name, said, clothing=c["same_outfit"]), BOX_TOKENS)), words)
         if looks:
-            lines.append(with_name(looks, name))
+            lines[name] = with_name(looks, name)
         else:
             log(f"[Layout] no description of how {name} looks.")
 
@@ -360,9 +377,12 @@ def make_panel_layout(image, ask, kind: str, omit=frozenset(), log=print, pick=N
         if not caption:
             log(f"[Layout] no caption for {label} {n}.")
         settings.append((n, reply["setting"]))
-        names_in.append([m for m in names if re.search(rf"(?<!\w){re.escape(m)}(?!\w)", caption)])
+        present = [m for m in names if re.search(rf"(?<!\w){re.escape(m)}(?!\w)", caption)]
+        names_in.append(present)
+        looks = " ".join(_sentence(lines[m]) for m in present if m in lines)
+        body = " ".join(p for p in (_sentence(caption) if caption else "", looks) if p)
         items.append({"label": "object", "bbox": box,
-                      "caption": f"{label} {n}, {phrase}: {caption}" if caption
+                      "caption": f"{label} {n}, {phrase}: {body}" if body
                       else f"{label} {n}, {phrase}."})
         log(f"[Layout] ({n}/{len(panels)}) {label.lower()}: {caption[:60]}")
 
@@ -385,7 +405,8 @@ def make_panel_layout(image, ask, kind: str, omit=frozenset(), log=print, pick=N
         return None
     body = " ".join(drop_quoting(p, words) or p for p in (
         _page_words(kind, phrases, summary["frame"]), summary["setting"], summary["caption"]) if p)
-    out = {"caption": "\n".join([body] + lines), "canvas": kind}
+    count = _head_count(len(cast), page)
+    out = {"caption": " ".join(p for p in (body, count) if p), "canvas": kind}
     if summary["meta"] and "style" not in omit:
         out["meta"] = summary["meta"]
     draft = build_draft(width, height, out, items)

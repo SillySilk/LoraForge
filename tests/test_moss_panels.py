@@ -175,8 +175,11 @@ def test_three_panel_page():
     assert s["caption"].startswith("A comic page with three panels.")
     assert "read in order from panel 1 to panel 3" in s["caption"]
     assert "The scene is set in a warehouse." in s["caption"]
-    assert s["caption"].split("\n")[1:] == ["Mandy is tall, in a green apron.",
-                                            "Jack is tall, in a green apron."]
+    # each character is described in the panels they are in, and never in the main caption
+    assert panels[0]["caption"].endswith(": Mandy waves at Jack. Mandy is tall, in a green "
+                                         "apron. Jack is tall, in a green apron.")
+    assert "green apron" not in s["caption"] and "\n" not in s["caption"]
+    assert s["caption"].endswith("Exactly two characters appear on this comic page.")
     assert s["canvas"] == "multi_panel" and s["meta"] == ["comic"]
     assert ml.validate_draft(d) == ""
 
@@ -245,3 +248,26 @@ def test_failed_text_search_is_reported():
     d = mp.make_panel_layout(_image(), _NoTextAsk(), "multi_panel", log=logs.append)
     assert d is not None
     assert any("the text search failed" in m for m in logs)
+
+
+class _AbsentAsk(_PanelAsk):
+    """Panel 2 shows nobody."""
+
+    def __call__(self, image, prompt, max_tokens):
+        if prompt.startswith("This is Panel 2"):
+            self.prompts.append(prompt)
+            return '{"caption": "An empty doorway.", "setting": "a warehouse"}'
+        return super().__call__(image, prompt, max_tokens)
+
+
+def test_character_described_only_where_present():
+    d = mp.make_panel_layout(_image(), _AbsentAsk(), "multi_panel", log=lambda m: None)
+    panels = _items(d, "object")
+    assert panels[1]["caption"] == "Panel 2, the middle third of the page: An empty doorway."
+    assert "Mandy is tall" in panels[0]["caption"] and "Mandy is tall" in panels[2]["caption"]
+
+
+def test_no_cast_no_head_count():
+    d = mp.make_panel_layout(_image(), _PanelAsk(cast='{"cast": []}'), "multi_panel",
+                             log=lambda m: None)
+    assert "characters appear" not in d["summary"]["caption"]

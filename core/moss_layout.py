@@ -167,13 +167,17 @@ def character_box_prompt(name: str, omit=frozenset(), others=()) -> str:
             + with_whom + FRANK + _box_rules(omit))
 
 
-def character_looks_prompt(name: str, omit=frozenset()) -> str:
+def character_looks_prompt(name: str, omit=frozenset(), clothing: bool = True) -> str:
     """How one character looks, from their own crop, for their line in the main caption
     (maintainer decision 2026-12-16): every boxed character is described there by name,
     so boxes can be moved and re-posed and the main caption still says who is who."""
-    looks = ("only what they wear, or how undressed they are; do not describe their physical "
-             "features (hair, skin, eyes, face, build or age)" if "characters" in omit
-             else "their build, skin, hair, face and clothing, or how undressed they are")
+    if not clothing:        # their outfit changes, so each panel says what they wear
+        looks = "their build, skin, hair and face; do not describe their clothing"
+    elif "characters" in omit:
+        looks = ("only what they wear, or how undressed they are; do not describe their "
+                 "physical features (hair, skin, eyes, face, build or age)")
+    else:
+        looks = "their build, skin, hair, face and clothing, or how undressed they are"
     return (f'Here is {name}, cropped from a larger picture. In one or two sentences starting '
             f'with "{name}", describe how {name} looks: {looks}. Do not say what they are '
             f'doing, their pose or expression, or where they are, and do not describe the '
@@ -219,14 +223,14 @@ def box_prompt(label: str, name: str, omit=frozenset(), others=()) -> str:
             f"lists." + FRANK + _box_rules(omit))
 
 
-def text_box_prompt(text: str, omit=frozenset()) -> str:
+def text_box_prompt(text: str, omit=frozenset(), where: str = "") -> str:
     # The words go in the item's own text field; the caption is only how they look.
     looks = "font or lettering style, size" if "color" in omit else "font or lettering style, size, colour"
     return (f'This crop shows the words {quoted(text)}. In one or two sentences, describe how that '
             f'lettering looks ({looks}) and exactly where it is placed: what it is written on, '
             f'which part of that thing it is on, and whether it is straight, tilted, curved, '
             f'vertical or stacked in lines. Do not quote or repeat the words themselves.'
-            + _box_rules(omit))
+            + _box_rules(omit) + (" " + where if where else ""))
 
 
 def unquoted(text: str) -> str:
@@ -719,12 +723,13 @@ def _place_text(image, ask, listed: list, boxed: list, width: int, height: int, 
     return [eb for eb in boxed if eb[0]["label"] != "text"] + texts
 
 
-def _text_caption(ask, image, box, width: int, height: int, words: str, omit, log) -> str:
+def _text_caption(ask, image, box, width: int, height: int, words: str, omit, log,
+                  where: str = "") -> str:
     """How a piece of text looks and what it sits on, from a crop wide enough to show that.
     Never empty: text always gets its box."""
     from core.caption_clean import clean_caption
     crop = _crop(image, box, width, height, margin=0.5)
-    said = clean_caption(ask(crop, text_box_prompt(words, omit), BOX_TOKENS))
+    said = clean_caption(ask(crop, text_box_prompt(words, omit, where), BOX_TOKENS))
     caption = strip_words(said, words) or said
     if not caption:
         log(f"[Layout] the model did not describe {quoted(words)}; boxed without a description.")
@@ -742,14 +747,9 @@ def _read_text(ask, crop, words: str) -> str:
     return unquoted(data["text"])
 
 
-def recheck_text(image, draft: dict, ask, omit=frozenset(), log=print):
-    """The draft with its text boxes found and read again, and everything else left as it
-    is (so hand edits survive). Text boxes already there are read again too: one with no
-    writing in it goes, and one whose words were right keeps its caption. None, with the
-    reason logged, when the recheck fails."""
-    omit = frozenset(omit) - {"text"}     # asking for the text overrides leaving it out
-    width, height = draft["width"], draft["height"]
-    old = [i for i in draft["items"] if i["label"] == "text"]
+def find_text(image, ask, width: int, height: int, log=print):
+    """Every piece of writing, from a text-only look at the whole picture and four close-ups,
+    as entry-box pairs on the canvas (not yet merged). None when no look gave an answer."""
     boxed, replies = [], 0
     for n, (view, where) in enumerate(_text_views(image), 1):
         log(f"[Layout] looking for text ({n}/5)…")
@@ -760,7 +760,39 @@ def recheck_text(image, draft: dict, ask, omit=frozenset(), log=print):
             continue
         replies += 1
         boxed = _add_unseen(boxed, _seen_text(found, where, width, height))
-    if not replies:
+    return boxed if replies else None
+
+
+_PANEL_ITEM = re.compile(r"^(Panel|Vignette) (\d+), (.+?):")
+
+
+def _panel_context(draft: dict):
+    """box -> where-words for a text caption: on a panel or collage layout, which panel the
+    box is in (read back from the panel boxes' own captions); elsewhere ""."""
+    kind = draft["summary"].get("canvas")
+    panels = []
+    for i in draft["items"]:
+        m = _PANEL_ITEM.match(i["caption"]) if i["label"] == "object" else None
+        if m:
+            panels.append((int(m.group(2)), i["bbox"], m.group(3)))
+    if kind not in ("multi_panel", "collage") or not panels:
+        return lambda box: ""
+    from core.moss_panels import panel_where
+    panels.sort()
+    boxes, phrases = [b for _, b, _ in panels], [p for _, _, p in panels]
+    return lambda box: panel_where(box, boxes, phrases, [], kind)
+
+
+def recheck_text(image, draft: dict, ask, omit=frozenset(), log=print):
+    """The draft with its text boxes found and read again, and everything else left as it
+    is (so hand edits survive). Text boxes already there are read again too: one with no
+    writing in it goes, and one whose words were right keeps its caption. None, with the
+    reason logged, when the recheck fails."""
+    omit = frozenset(omit) - {"text"}     # asking for the text overrides leaving it out
+    width, height = draft["width"], draft["height"]
+    old = [i for i in draft["items"] if i["label"] == "text"]
+    boxed = find_text(image, ask, width, height, log)
+    if boxed is None:
         log("[Layout] the text recheck failed; the layout is unchanged.")
         return None
     boxed = _add_unseen(merge_text(boxed), [
@@ -768,6 +800,7 @@ def recheck_text(image, draft: dict, ask, omit=frozenset(), log=print):
         for i in old])
     boxed.sort(key=lambda eb: (eb[1][1], eb[1][0]))
 
+    where = _panel_context(draft)
     texts = []
     for n, (entry, box) in enumerate(boxed, 1):
         crop = _crop(image, box, width, height)
@@ -781,7 +814,8 @@ def recheck_text(image, draft: dict, ask, omit=frozenset(), log=print):
         if same:
             item = {**same, "bbox": box}
         else:
-            caption = _text_caption(ask, image, box, width, height, words, omit, log)
+            caption = _text_caption(ask, image, box, width, height, words, omit, log,
+                                    where=where(box))
             item = {"label": "text", "caption": caption, "bbox": box, "text": quoted(words)}
         texts.append(item)
         log(f"[Layout] ({n}/{len(boxed)}) text: {quoted(words)}")

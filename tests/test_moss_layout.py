@@ -622,3 +622,17 @@ def test_text_keeps_its_box_without_a_description_and_asks_for_placement():
     d = ml.make_layout(_image(), ask, log=lambda m: None)
     assert d["items"][0]["text"] == '"OPEN"' and d["items"][0]["caption"]
     assert "exactly where it is placed" in _box_prompts(ask)[0]
+
+
+def test_recheck_keeps_panel_context():
+    ask = _TextAsk([_found(([700, 100, 900, 200], "HI"))], {"HI": "HI"})
+    items = [{"label": "object", "caption": "Panel 1, the left half of the page: Mandy waves.",
+              "bbox": [0, 0, 640, 1280]},
+             {"label": "object", "caption": "Panel 2, the right half of the page: Jack nods.",
+              "bbox": [640, 0, 1280, 1280]}]
+    d = {"width": 1280, "height": 1280, "bbox_coord_space": "abs", "bbox_format": "xyxy",
+         "summary": {"caption": "A comic page.", "canvas": "multi_panel"}, "items": items}
+    out = ml.recheck_text(_image(1000, 1000), d, ask, log=lambda m: None)
+    crop = next(p for p in ask.prompts if p.startswith("This crop shows"))
+    assert "It is in Panel 2 (the right half of the page)" in crop
+    assert ml.validate_draft(out) == ""

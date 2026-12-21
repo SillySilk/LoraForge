@@ -180,3 +180,201 @@ def parse_panel_caption(text: str) -> dict:
         return {"caption": clean_caption(_strip_thinking(text)), "setting": ""}
     return {"caption": clean_caption(str(data.get("caption") or "")),
             "setting": str(data.get("setting") or "").strip()}
+
+
+# ---- the panel layout -------------------------------------------------------
+
+import re
+
+from core.moss_layout import (BOX_TOKENS, FIND_TOKENS, SUMMARY_TOKENS, _crop, _inside_share,
+                              _read_text, _rules, _text_caption, build_draft, canvas_size,
+                              character_looks_prompt, drop_quoting, merge_text, quoted,
+                              to_canvas_box, validate_draft, with_name)
+
+
+def panel_where(box, panels, phrases, names_in, kind: str) -> str:
+    """For a text box's caption: which panel it is in (the one holding most of it), who is
+    there, and what to say about its placement."""
+    label = label_word(kind)
+    shares = [_inside_share(box, p) for p in panels]
+    if not shares or max(shares) == 0:
+        return (f"It is not inside any one {label.lower()}; say exactly where on the page it is "
+                f"and which {label.lower()}s it sits between.")
+    i = shares.index(max(shares))
+    who = names_in[i] if i < len(names_in) else []
+    there = (f", where {' and '.join(who) if len(who) < 3 else ', '.join(who[:-1]) + ' and ' + who[-1]}"
+             f" {'is' if len(who) == 1 else 'are'}" if who else "")
+    return (f"It is in {label} {i + 1} ({phrases[i]}){there}. Say where in that "
+            f"{label.lower()} it is and, if it is a speech bubble or thought bubble, whose it is.")
+
+
+def panel_summary_prompt(kind: str, settings, omit=frozenset(), characters=()) -> str:
+    """The whole-page pass: frame, setting, caption and meta, as JSON."""
+    label, page, one = _WORDS[kind]
+    frame = ("the panels' border and gutter style" if kind == "multi_panel" else
+             "how the vignettes blend into each other and into the space around them "
+             "(for example drifting mist, soft light or flowing patterns)")
+    parts = ["overall theme"]
+    if "lighting" not in omit:
+        parts.append("lighting")
+    if "color" not in omit:
+        parts.append("colours")
+    covering = ", ".join(parts[:-1]) + (", and " if len(parts) > 1 else "") + parts[-1]
+    setting = ""
+    if "background" not in omit:
+        seen = "; ".join(f"{label} {n}: {s}" for n, s in settings if s) or "not noted"
+        setting = (f', "setting": where the {one}s are set. Seen one by one they are: {seen}. If '
+                   f'they are all the same place, one sentence such as "The scene is set in a '
+                   f'warehouse.", with a short description of it; otherwise one sentence per '
+                   f'{one}, such as "{label} 1 is in a warehouse, … {label} 2 is outside, …", '
+                   f'each with a short description of that place')
+    meta = "" if "style" in omit else (', "meta": a list of two to four words for the medium, art '
+                                         'style and genre (for example bright comic, oil '
+                                         'painting, anime)')
+    who = ""
+    if characters:
+        who = (" The characters (" + ", ".join(characters) + ") are described separately: do "
+               "not describe how any character looks or what they wear, or what they are doing.")
+    if "style" not in omit:
+        who += (' Do not mention the medium or art style outside "meta".')
+    return (f'Describe this whole {page} for an image generator. Reply with JSON only: '
+            f'{{"frame": one sentence on {frame}' + setting +
+            ', "caption": one short paragraph covering ' + covering + meta + '}.' + who + FRANK
+            + _rules(omit))
+
+
+def parse_panel_summary(text: str) -> dict:
+    data = _first(text, lambda v: isinstance(v, dict) and ("caption" in v or "frame" in v))
+    if data is None:
+        raise LayoutError("the summary reply is not a JSON object")
+    raw = data.get("meta") or []
+    if isinstance(raw, str):
+        raw = re.split(r"[,;\n]", raw)
+    elif not isinstance(raw, list):
+        raw = [raw]
+    return {k: str(data.get(k) or "").strip() for k in ("frame", "setting", "caption")} | {
+        "meta": [str(m).strip() for m in raw if str(m).strip()]}
+
+
+def _unique(names: list) -> list:
+    out, seen = [], {}
+    for n in names:
+        key = n.lower()
+        seen[key] = seen.get(key, 0) + 1
+        out.append(n if seen[key] == 1 else f"{n}{seen[key]}")
+    return out
+
+
+def _page_words(kind: str, phrases: list, frame: str) -> str:
+    label, n = label_word(kind), len(phrases)
+    where = " ".join(f"{label} {i} is {p}." for i, p in enumerate(phrases, 1))
+    if kind == "collage":
+        head = f"A collage of {number_word(n)} vignettes on one canvas."
+        tail = ""
+    else:
+        head = f"A comic page with {number_word(n)} panels."
+        tail = f" The panels are read in order from panel 1 to panel {n}."
+    return " ".join(p for p in (head, frame, where) if p) + tail
+
+
+def make_panel_layout(image, ask, kind: str, omit=frozenset(), log=print, pick=None):
+    """A multi_panel or collage layout: panel boxes in reading order, then text boxes, and a
+    main caption with the page layout, the setting and one line per character. Fewer than
+    two panels found: the single-picture layout instead. None, with the reason logged, when
+    a pass fails."""
+    from core.caption_clean import clean_caption
+    from core.moss_layout import find_text, make_layout
+
+    omit = frozenset(omit)
+    label, page, one = _WORDS[kind]
+    iw, ih = image.size
+    width, height = canvas_size(iw, ih)
+
+    try:
+        found = parse_panel_reply(ask(image, panel_find_prompt(kind), FIND_TOKENS))
+    except LayoutError as e:
+        log(f"[Layout] the {one} find failed: {e}")
+        found = []
+    panels = [b for b in (to_canvas_box(f, width, height) for f in found) if b]
+    if len(panels) < 2:
+        log(f"[Layout] found fewer than two {one}s; making a single layout.")
+        return make_layout(image, ask, omit, log)
+    panels = [panels[i] for i in reading_order(panels)]
+    phrases = [place_phrase(b, panels, width, height, kind) for b in panels]
+    log(f"[Layout] {len(panels)} {one}s: " + "; ".join(phrases))
+
+    try:
+        cast = parse_cast_reply(ask(image, CAST_PROMPT, FIND_TOKENS))
+    except LayoutError as e:
+        log(f"[Layout] the cast pass failed, so no character lines: {e}")
+        cast = []
+    names = _unique([c["name"] for c in cast])
+    if "characters" in omit:
+        names = [f"Character {n}" for n in range(1, len(cast) + 1)]
+    boxes = [to_canvas_box(c["bbox_2d"], width, height) for c in cast]
+    changing = [n for n, c in zip(names, cast) if not c["same_outfit"]]
+
+    texts = []
+    if "text" not in omit:
+        texts = merge_text(find_text(image, ask, width, height, log) or [])
+    words = [e["text"] for e, _ in texts]
+    said = omit | {"text"} if words else omit
+
+    lines = []
+    for name, box, c in zip(names, boxes, cast):
+        if box is None:
+            log(f"[Layout] {name}'s box was too small to describe how they look.")
+            continue
+        if "characters" in omit and not c["same_outfit"]:
+            continue        # no features and no outfit: nothing for their line to say
+        crop = _crop(image, box, width, height)
+        looks = drop_quoting(clean_caption(ask(crop, character_looks_prompt(
+            name, said, clothing=c["same_outfit"]), BOX_TOKENS)), words)
+        if looks:
+            lines.append(with_name(looks, name))
+        else:
+            log(f"[Layout] no description of how {name} looks.")
+
+    items, settings, names_in = [], [], []
+    for n, (box, phrase) in enumerate(zip(panels, phrases), 1):
+        crop = _crop(image, box, width, height, margin=0.02)
+        reply = parse_panel_caption(ask(crop, panel_caption_prompt(
+            kind, n, phrase, names, changing, said), BOX_TOKENS))
+        caption = drop_quoting(reply["caption"], words)
+        if not caption:
+            log(f"[Layout] no caption for {label} {n}.")
+        settings.append((n, reply["setting"]))
+        names_in.append([m for m in names if re.search(rf"(?<!\w){re.escape(m)}(?!\w)", caption)])
+        items.append({"label": "object", "bbox": box,
+                      "caption": f"{label} {n}, {phrase}: {caption}" if caption
+                      else f"{label} {n}, {phrase}."})
+        log(f"[Layout] ({n}/{len(panels)}) {label.lower()}: {caption[:60]}")
+
+    for entry, box in sorted(texts, key=lambda eb: (eb[1][1], eb[1][0])):
+        crop = _crop(image, box, width, height)
+        read = _read_text(ask, crop, entry["text"])
+        if not read:
+            log(f"[Layout] no writing there after all: {quoted(entry['text'])}")
+            continue
+        where = panel_where(box, panels, phrases, names_in, kind)
+        caption = _text_caption(ask, image, box, width, height, read, omit, log, where=where)
+        items.append({"label": "text", "caption": caption, "bbox": box, "text": quoted(read)})
+        log(f"[Layout] text: {quoted(read)}")
+
+    try:
+        summary = parse_panel_summary(ask(image, panel_summary_prompt(
+            kind, settings, said, names), SUMMARY_TOKENS))
+    except LayoutError as e:
+        log(f"[Layout] the summary pass failed: {e}")
+        return None
+    body = " ".join(drop_quoting(p, words) or p for p in (
+        _page_words(kind, phrases, summary["frame"]), summary["setting"], summary["caption"]) if p)
+    out = {"caption": "\n".join([body] + lines), "canvas": kind}
+    if summary["meta"] and "style" not in omit:
+        out["meta"] = summary["meta"]
+    draft = build_draft(width, height, out, items)
+    problem = validate_draft(draft)
+    if problem:
+        log(f"[Layout] the layout failed its check: {problem}")
+        return None
+    return draft

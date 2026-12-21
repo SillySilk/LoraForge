@@ -24,8 +24,6 @@ No subscriptions, no queues, no uploading your dataset to someone else's server.
 
 It's **not** a general-purpose tool with every model bolted on. It supports a short list of models and tunes each one properly: pick **Anima**, **Krea 2** or **MOSS-Image** and the training config is **hand-tuned for that model**, so you get strong results without becoming a hyperparameter expert.
 
-_Formerly AnimaForge — the project started as an Anima-only trainer._
-
 A true **one-click pipeline** — **Auto-Tag → Describe → Combine → Train** — with everything dialed in.
 
 <div align="center">
@@ -49,6 +47,7 @@ A true **one-click pipeline** — **Auto-Tag → Describe → Combine → Train*
 <img src="https://raw.githubusercontent.com/SillySilk/LoraForge/civitai-assets/characters.png" alt="Name Cast" width="49%">
 <img src="https://raw.githubusercontent.com/SillySilk/LoraForge/civitai-assets/train.png" alt="Train tab" width="49%">
 <img src="https://raw.githubusercontent.com/SillySilk/LoraForge/civitai-assets/batch.png" alt="Batch queue" width="49%">
+<img src="https://raw.githubusercontent.com/SillySilk/LoraForge/civitai-assets/caption.png" alt="Caption tab" width="49%">
 </div>
 
 ## 🧩 Pairs with Animus Sorter

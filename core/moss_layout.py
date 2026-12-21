@@ -107,7 +107,8 @@ def text_read_prompt(words: str) -> str:
     return ('Read the writing in this close crop, letter by letter. An earlier look read it as '
             f'{json.dumps(unquoted(words), ensure_ascii=False)}, which may be wrong or incomplete. '
             'Copy exactly what is written: keep the spelling (even when it is misspelled), the '
-            'case, the punctuation and the line breaks. Ignore other writing cut off at the '
+            'case and the punctuation, on one line with a space where a line breaks. Ignore other '
+            'writing cut off at the '
             'edges of the crop, and never guess words you cannot see. Reply with JSON only: '
             '{"text": "the exact words"}, or {"text": ""} if there is no writing.')
 
@@ -242,9 +243,18 @@ def unquoted(text: str) -> str:
     return s
 
 
+def one_line(text: str) -> str:
+    """The words as one line: a space where a line broke, and a word hyphenated across a
+    break kept whole. MOSS fills the box and wraps the words itself; line breaks in the
+    text field made it jam the words either side of a break together (maintainer,
+    2026-12-21)."""
+    s = re.sub(r"(?<=\w)-\s*\n\s*(?=\w)", "-", text or "")
+    return re.sub(r"\s+", " ", s).strip()
+
+
 def quoted(text: str) -> str:
-    """The words wrapped in double quotes, as MOSS text fields are written."""
-    return f'"{unquoted(text)}"'
+    """The words on one line, wrapped in double quotes, as MOSS text fields are written."""
+    return f'"{one_line(unquoted(text))}"'
 
 
 def strip_words(caption: str, text: str) -> str:

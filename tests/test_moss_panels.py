@@ -61,3 +61,51 @@ def test_reading_order_grid():
 
 def test_number_word():
     assert (mp.number_word(3), mp.number_word(12)) == ("three", "12")
+
+
+# ---- prompts and parsers ----------------------------------------------------
+
+import pytest
+from core.moss_layout import LayoutError
+
+
+def test_parse_panel_reply_fenced():
+    reply = 'Here:\n```json\n{"panels": [{"bbox_2d": [0, 0, 500, 1000]}, {"bbox_2d": [500, 0, 1000, 1000]}]}\n```'
+    assert mp.parse_panel_reply(reply) == [[0, 0, 500, 1000], [500, 0, 1000, 1000]]
+
+
+def test_parse_panel_reply_rejects_pixels():
+    with pytest.raises(LayoutError):
+        mp.parse_panel_reply('{"panels": [{"bbox_2d": [0, 0, 1280, 1280]}]}')
+
+
+def test_parse_cast_reply_defaults_same_outfit():
+    cast = mp.parse_cast_reply('{"cast": [{"name": "Mandy", "bbox_2d": [0, 0, 300, 900]},'
+                               '{"name": "Jack", "bbox_2d": [500, 0, 900, 900], "same_outfit": false}]}')
+    assert cast == [{"name": "Mandy", "bbox_2d": [0, 0, 300, 900], "same_outfit": True},
+                    {"name": "Jack", "bbox_2d": [500, 0, 900, 900], "same_outfit": False}]
+
+
+def test_panel_caption_prompt_outfit_only_for_changing():
+    p = mp.panel_caption_prompt("multi_panel", 2, "the top right of the page",
+                                ["Mandy", "Jack"], ["Mandy"])
+    assert p.startswith("This is Panel 2")
+    outfit = p[p.index("Say what"):]
+    assert "Mandy" in outfit and "Jack" not in outfit
+
+
+def test_panel_caption_prompt_collage():
+    assert mp.panel_caption_prompt("collage", 1, "the upper right", [], []).startswith("This is Vignette 1")
+
+
+def test_panel_caption_prompt_omit_background_drops_setting():
+    assert '"setting"' in mp.panel_caption_prompt("multi_panel", 1, "x", [], [])
+    assert '"setting"' not in mp.panel_caption_prompt("multi_panel", 1, "x", [], [],
+                                                      omit={"background"})
+
+
+def test_parse_panel_caption_json_and_plain_text():
+    assert mp.parse_panel_caption('{"caption": "Mandy waves.", "setting": "a warehouse"}') == {
+        "caption": "Mandy waves.", "setting": "a warehouse"}
+    assert mp.parse_panel_caption("Mandy waves at Jack.") == {"caption": "Mandy waves at Jack.",
+                                                               "setting": ""}

@@ -73,3 +73,110 @@ def place_phrase(box, boxes, width: int, height: int, kind: str) -> str:
         return where.replace("the ", "the wide panel across the ", 1) if large else where
     v, x = _side(cy, "top", "", "bottom"), _side(cx, "left", "", "right")
     return "the " + (" ".join(p for p in (v, x) if p) or "centre") + " of the page"
+
+
+# ---- prompts and parsers ----------------------------------------------------
+
+import json
+
+from core.moss_layout import (FRANK, LayoutError, _box_rules, _json_sources, _json_values,
+                              _strip_thinking)
+
+_WORDS = {"multi_panel": ("Panel", "comic page", "panel"),
+          "collage": ("Vignette", "collage", "vignette")}
+
+
+def label_word(kind: str) -> str:
+    """"Panel" or "Vignette"."""
+    return _WORDS[kind][0]
+
+
+def panel_find_prompt(kind: str) -> str:
+    _, page, one = _WORDS[kind]
+    edge = ("Each panel is framed by its border or the gutters around it; box the whole "
+            "panel up to its border." if kind == "multi_panel" else
+            "Vignettes have soft or blended edges; box each one around the scene it shows.")
+    return (f'Box every {one} on this {page}, and nothing else. {edge} Do not box characters, '
+            'speech bubbles or text on their own.\n'
+            'Reply with JSON only: {"panels": [{"bbox_2d": [x1, y1, x2, y2]}]}. Coordinates are '
+            '0 to 1000 relative to the full image, from the top-left.')
+
+
+def _first(text: str, test):
+    for src in _json_sources(text):
+        for v in _json_values(src):
+            if test(v):
+                return v
+    return None
+
+
+def _scaled(box) -> bool:
+    if not (isinstance(box, list) and len(box) == 4
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in box)):
+        return False
+    if any(v > 1000 for v in box):
+        raise LayoutError("boxes are not on the 0–1000 scale")
+    return True
+
+
+def parse_panel_reply(text: str) -> list:
+    """The panel boxes (0-1000) a panel-find reply holds."""
+    data = _first(text, lambda v: isinstance(v, dict) and isinstance(v.get("panels"), list)
+                  or isinstance(v, list))
+    if data is None:
+        raise LayoutError("the panel reply holds no list of panels")
+    entries = data["panels"] if isinstance(data, dict) else data
+    return [list(e["bbox_2d"]) for e in entries
+            if isinstance(e, dict) and _scaled(e.get("bbox_2d"))]
+
+
+CAST_PROMPT = (
+    'List every character on this page once, even when they appear in several panels or '
+    'vignettes. For each give "name": their own name if you recognise them, otherwise one plain '
+    'word for what they are plus a number, such as Woman1, Woman2, Man1 or Dog1, never a '
+    'description of how they look; "bbox_2d": [x1, y1, x2, y2] around the one appearance where '
+    'they are shown most clearly; and "same_outfit": true if they wear the same clothes '
+    'everywhere they appear, false if their outfit changes.\n'
+    'Reply with JSON only: {"cast": [{"name": ..., "bbox_2d": [...], "same_outfit": true}]}, '
+    'listing characters in the order they first appear. Coordinates are 0 to 1000 relative to '
+    'the full image, from the top-left. If there are no characters, reply {"cast": []}.')
+
+
+def parse_cast_reply(text: str) -> list:
+    """The cast: name, bbox_2d (0-1000) and same_outfit (true unless said otherwise)."""
+    data = _first(text, lambda v: isinstance(v, dict) and isinstance(v.get("cast"), list))
+    if data is None:
+        raise LayoutError("the cast reply holds no list of characters")
+    out = []
+    for e in data["cast"]:
+        if isinstance(e, dict) and str(e.get("name") or "").strip() and _scaled(e.get("bbox_2d")):
+            out.append({"name": str(e["name"]).strip(), "bbox_2d": list(e["bbox_2d"]),
+                        "same_outfit": e.get("same_outfit") is not False})
+    return out
+
+
+def panel_caption_prompt(kind: str, n: int, where: str, cast_names, changing,
+                         omit=frozenset()) -> str:
+    label, page, one = _WORDS[kind]
+    who = (f" The characters on the {page} are " + ", ".join(cast_names) + "; call them only "
+           "by these names." if cast_names else "")
+    dress = ("Say what " + ", ".join(changing) + " wear" + ("s" if len(changing) == 1 else "")
+             + f" in this {one}; do not describe anyone else's clothing."
+             if changing else "Do not describe what anyone wears.")
+    setting = ("" if "background" in omit else
+               f', "setting": a short phrase for where this {one} is set, such as "a warehouse"')
+    return (f'This is {label} {n} ({where}) of a larger {page}. In one to three sentences, say '
+            f'who is in this {one} and what each of them is doing: their pose, action and '
+            f'expression, and anything they hold. Do not describe their hair, skin, eyes, face, '
+            f'build or age; the main caption covers those.{who}' + FRANK + _box_rules(omit)
+            + ' Reply with JSON only: {"caption": the sentences' + setting + '}. ' + dress)
+
+
+def parse_panel_caption(text: str) -> dict:
+    """{"caption", "setting"} from a panel-caption reply; plain prose is the caption."""
+    from core.caption_clean import clean_caption
+    data = _first(text, lambda v: isinstance(v, dict) and "caption" in v)
+    if data is None:
+        return {"caption": clean_caption(_strip_thinking(text)), "setting": ""}
+    return {"caption": clean_caption(str(data.get("caption") or "")),
+            "setting": str(data.get("setting") or "").strip()}

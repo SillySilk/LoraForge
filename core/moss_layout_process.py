@@ -39,7 +39,8 @@ def layout_model_warning(model_id: str) -> str:
 def build_layout_args(script: str, image: str, out: str, model_id: str = "",
                       cache_dir: str = "", omit=(), gguf_model: str = "",
                       gguf_mmproj: str = "", llama_server: str = "",
-                      think_find: bool = False, recheck: str = "") -> list:
+                      think_find: bool = False, recheck: str = "",
+                      canvas: str = "auto") -> list:
     args = [script, image, "--out", out]
     if model_id.strip():
         args.append(f"--model_id={model_id.strip()}")
@@ -52,6 +53,8 @@ def build_layout_args(script: str, image: str, out: str, model_id: str = "",
         args.append("--think_find")
     if recheck:
         args.append(f"--recheck={recheck}")
+    if canvas and canvas != "auto":
+        args.append(f"--canvas={canvas}")
     if gguf_model.strip() or llama_server.strip():
         args += [f"--gguf_model={gguf_model.strip()}",
                  f"--gguf_mmproj={gguf_mmproj.strip()}",
@@ -68,7 +71,8 @@ class MossLayoutProcess(QObject):
         self._process = None
 
     def start(self, sdscripts_path: str, image: str, out: str, model_id: str = "",
-              cache_dir: str = "", omit=(), think_find: bool = False, recheck: str = ""):
+              cache_dir: str = "", omit=(), think_find: bool = False, recheck: str = "",
+              canvas: str = "auto"):
         """`recheck` is a layout file whose text is checked again, instead of a new layout."""
         if self.is_running():
             return
@@ -79,7 +83,7 @@ class MossLayoutProcess(QObject):
         extra = resolve_run_inputs("", model_id)
         args = build_layout_args(script, image, out, model_id, cache_dir, omit,
                                  extra["gguf_model"], extra["gguf_mmproj"],
-                                 extra["llama_server"], think_find, recheck)
+                                 extra["llama_server"], think_find, recheck, canvas)
         self._process = QProcess(self)
         apply_no_window(self._process)
         self._process.setProcessChannelMode(QProcess.MergedChannels)

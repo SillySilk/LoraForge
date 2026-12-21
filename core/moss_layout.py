@@ -839,7 +839,7 @@ def recheck_text(image, draft: dict, ask, omit=frozenset(), log=print):
     return out
 
 
-def make_layout(image, ask, omit=frozenset(), log=print, think_find=False):
+def make_layout(image, ask, omit=frozenset(), log=print, think_find=False, pick=None):
     """The two passes: find and box things, then describe each box and the whole
     picture. `ask(image, prompt, max_tokens) -> str` is the describe model; `omit` holds
     OMIT_KEYS to leave out. With `think_find` the model first notes who and what is in
@@ -963,3 +963,43 @@ def reference_data_url(image_path: str, width: int, height: int) -> str:
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=92)
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+# ---- what kind of picture, before anything is boxed -------------------------
+
+CANVAS_TOKENS = 256
+CANVAS_PROMPT = (
+    'Is this picture a single scene, a multi-panel comic page, or a collage? A multi-panel page '
+    'is split into separate framed panels with borders or gutters between them, read in order. '
+    'A collage puts several separate scenes or vignettes on one canvas, blended together without '
+    'hard frames. Anything else, including a single scene with an inset or a border, is single.\n'
+    'Reply with JSON only: {"canvas": "single" | "multi_panel" | "collage"}.')
+
+
+def parse_canvas_reply(text: str) -> str:
+    """The canvas a check reply names; "single" when it names none of CANVASES."""
+    try:
+        data = extract_json(text)
+    except LayoutError:
+        return "single"
+    value = data.get("canvas") if isinstance(data, dict) else None
+    return value if value in CANVASES else "single"
+
+
+def layout_for(image, ask, canvas: str = "auto", omit=frozenset(), log=print,
+               think_find: bool = False, pick=None):
+    """The layout for a picture of any kind. With canvas "auto" the model says first whether
+    it is a single scene, a multi-panel page or a collage; otherwise that is taken as given.
+    Panels and collages go to core.moss_panels."""
+    if canvas == "auto":
+        canvas = parse_canvas_reply(ask(image, CANVAS_PROMPT, CANVAS_TOKENS))
+        log(f"[Layout] this picture is: {canvas}")
+    elif canvas not in CANVASES:
+        raise ValueError(f"unknown canvas {canvas!r}; expected auto or one of {CANVASES}")
+    if canvas in ("multi_panel", "collage"):
+        from core.moss_panels import make_panel_layout
+        return make_panel_layout(image, ask, canvas, omit=omit, log=log, pick=pick)
+    draft = make_layout(image, ask, omit=omit, log=log, think_find=think_find, pick=pick)
+    if draft is not None:
+        draft["summary"]["canvas"] = "single"
+    return draft

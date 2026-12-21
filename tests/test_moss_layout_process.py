@@ -42,3 +42,9 @@ def test_build_layout_args_think_find():
 def test_build_layout_args_recheck():
     assert "--recheck=c.json" in mp.build_layout_args("s.py", "a.png", "o.json", recheck="c.json")
     assert not any(a.startswith("--recheck") for a in mp.build_layout_args("s.py", "a.png", "o.json"))
+
+
+def test_build_layout_args_canvas():
+    assert not any(a.startswith("--canvas") for a in mp.build_layout_args("s.py", "i.png", "o.json"))
+    args = mp.build_layout_args("s.py", "i.png", "o.json", canvas="collage")
+    assert "--canvas=collage" in args

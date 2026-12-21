@@ -51,6 +51,10 @@ _KEY_DIR = "caption_tab/last_dir"
 _KEY_STYLE = "caption_tab/style"
 # Saved, unlike Leave out: it is a way of working being tried out, not a per-picture choice.
 _KEY_THINK = "caption_tab/think_find"
+_KEY_CANVAS = "caption_tab/canvas"
+# The Canvas choice in MOSS Layout mode: Auto asks the model first (core.moss_layout.layout_for).
+_CANVAS_CHOICES = (("Auto", "auto"), ("Single", "single"), ("Panels", "multi_panel"),
+                   ("Collage", "collage"))
 _KEY_KEEP_LORA = "caption_tab/keep_lora"
 _KEY_KEEP_CHARACTERS = "caption_tab/keep_characters"
 
@@ -322,6 +326,20 @@ class CaptionTab(QWidget):
         self._think_find.toggled.connect(
             lambda on: QSettings(SETTINGS_ORG, SETTINGS_APP).setValue(_KEY_THINK, on))
         omit_layout.addWidget(self._think_find)
+        omit_layout.addSpacing(12)
+        omit_layout.addWidget(QLabel("Canvas"))
+        self._canvas = QComboBox()
+        for label, key in _CANVAS_CHOICES:
+            self._canvas.addItem(label, key)
+        self._canvas.setToolTip("Auto: the model first says whether this is a single scene, a "
+                                "multi-panel comic page or a collage. Pick one to skip that check.")
+        saved_canvas = self._canvas.findData(QSettings(SETTINGS_ORG, SETTINGS_APP).value(
+            _KEY_CANVAS, "auto"))
+        self._canvas.setCurrentIndex(max(0, saved_canvas))
+        self._canvas.currentIndexChanged.connect(
+            lambda: QSettings(SETTINGS_ORG, SETTINGS_APP).setValue(
+                _KEY_CANVAS, self._canvas.currentData()))
+        omit_layout.addWidget(self._canvas)
         right.addWidget(self._omit_row)
 
         run_row = QHBoxLayout()
@@ -521,7 +539,8 @@ class CaptionTab(QWidget):
         self._layout.start(self._sdscripts_path, staged, self._layout_out,
                            model_id=describe_id, cache_dir=describe_cache or "",
                            omit={k for k, b in self._omit_boxes.items() if b.isChecked()},
-                           think_find=self._think_find.isChecked(), recheck=current)
+                           think_find=self._think_find.isChecked(), recheck=current,
+                           canvas=self._canvas.currentData())
         self._refresh_buttons()
 
     def _stop(self):

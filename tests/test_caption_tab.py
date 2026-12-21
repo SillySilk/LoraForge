@@ -355,3 +355,23 @@ def test_recheck_text_hands_over_the_edited_layout_and_reports(tmp_path, monkeyp
     finally:
         tab._cleanup()
         _reset_style(tab)
+
+
+def test_canvas_choice_passed_and_remembered(tmp_path, monkeypatch):
+    tab = ct.CaptionTab()
+    assert tab._canvas.currentData() == "auto"
+    tab._style.setCurrentIndex(tab._style.findData("moss-layout"))
+    try:
+        seen = {}
+        monkeypatch.setattr(ct, "read_describe_defaults", lambda: ("Qwen/Qwen3.5-4B", "", "Q"))
+        monkeypatch.setattr(tab._layout, "start", lambda *a, **k: seen.update(k))
+        tab.set_sdscripts_path(str(tmp_path))
+        tab.load_image(str(_png(tmp_path / "q.png")))
+        tab._canvas.setCurrentIndex(tab._canvas.findData("collage"))
+        tab._start()
+        assert seen["canvas"] == "collage"
+        assert ct.CaptionTab()._canvas.currentData() == "collage"
+    finally:
+        tab._canvas.setCurrentIndex(0)
+        tab._cleanup()
+        _reset_style(tab)

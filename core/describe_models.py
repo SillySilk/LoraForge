@@ -110,6 +110,29 @@ def llama_server_path() -> Path:
     return app_root() / "llama_cpp" / "llama-server.exe"
 
 
+# The list of a GGUF's tensors sits near its start, after the tokenizer (Qwen 4's is 11 MB in).
+_GGUF_HEADER_BYTES = 64 * 1024 * 1024
+_WORD_TABLE = "per_layer_token_embd"
+
+
+def has_word_table(model_path: str) -> bool:
+    """True for models with a per-layer word table (Qwen 4): gigabytes that are only
+    looked up, never computed with, so they belong in normal memory."""
+    with open(model_path, "rb") as f:
+        return _WORD_TABLE.encode() in f.read(_GGUF_HEADER_BYTES)
+
+
+def gguf_server_command(server: str, model: str, mmproj: str, port: int) -> list:
+    """The llama-server command for one describe model and its vision file."""
+    cmd = [server, "-m", model, "--mmproj", mmproj, "-ngl", "99", "-c", "8192", "-np", "1",
+           "--host", "127.0.0.1", "--port", str(port), "--no-webui"]
+    if has_word_table(model):
+        # Table in normal memory, read from the file as needed; the rest on the card.
+        cmd += ["--override-tensor", f"{_WORD_TABLE}=CPU", "--load-mode", "mmap",
+                "--lazy-mode", "on"]
+    return cmd
+
+
 def valid_repo_id(repo_id: str) -> bool:
     """A Hugging Face repo ID is 'org/name' with no whitespace."""
     rid = (repo_id or "").strip()

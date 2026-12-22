@@ -147,7 +147,7 @@ def run_gguf(args, todo, cast, characters) -> int:
     if root not in sys.path:
         sys.path.append(root)
     from core.caption_clean import clean_caption
-    from core.describe_models import gguf_problem
+    from core.describe_models import gguf_problem, gguf_server_command
 
     problem = gguf_problem(args.gguf_model, args.gguf_mmproj)
     if problem:
@@ -160,9 +160,7 @@ def run_gguf(args, todo, cast, characters) -> int:
         return 1
 
     port = _free_port()
-    cmd = [str(server), "-m", args.gguf_model, "--mmproj", args.gguf_mmproj,
-           "-ngl", "99", "-c", "8192", "-np", "1", "--host", "127.0.0.1",
-           "--port", str(port), "--no-webui"]
+    cmd = gguf_server_command(str(server), args.gguf_model, args.gguf_mmproj, port)
     log(f"[Describe] Loading {Path(args.gguf_model).name} with llama.cpp…")
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
     server_log = Path(root) / "logs" / "llama_server.log"

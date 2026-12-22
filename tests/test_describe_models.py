@@ -187,3 +187,25 @@ def test_instructions_carry_no_double_quotes():
     from core.describe_models import DESCRIBE_STYLES, describe_instruction
     for key, _label, _p in DESCRIBE_STYLES:
         assert '"' not in describe_instruction(key)
+
+
+def test_word_table_models_keep_it_in_normal_memory(tmp_path):
+    # Qwen 4 35B is 24 GB, but about 11 GB of that is a lookup table the card never needs.
+    # Sent to the card with the rest, the model doesn't fit in 16 GB.
+    from core.describe_models import gguf_server_command
+    model = tmp_path / "Qwen4.gguf"
+    model.write_bytes(b"GGUF" + b"\0" * 5000 + b"per_layer_token_embd.weight" + b"\0" * 100)
+    cmd = gguf_server_command("srv.exe", str(model), "vision.gguf", 8123)
+    assert cmd[cmd.index("--override-tensor") + 1] == "per_layer_token_embd=CPU"
+    assert cmd[cmd.index("--load-mode") + 1] == "mmap"
+    assert cmd[cmd.index("--lazy-mode") + 1] == "on"
+    assert cmd[cmd.index("-ngl") + 1] == "99"      # everything else stays on the card
+
+
+def test_other_models_start_as_before(tmp_path):
+    from core.describe_models import gguf_server_command
+    model = tmp_path / "Plain.gguf"
+    model.write_bytes(b"GGUF" + b"\0" * 5000 + b"token_embd.weight")
+    assert gguf_server_command("srv.exe", str(model), "vision.gguf", 8123) == [
+        "srv.exe", "-m", str(model), "--mmproj", "vision.gguf", "-ngl", "99", "-c", "8192",
+        "-np", "1", "--host", "127.0.0.1", "--port", "8123", "--no-webui"]

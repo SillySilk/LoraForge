@@ -38,7 +38,7 @@ SD_SCRIPTS_COMMIT = "11d8cedd0c67b93a10f8b2d75f43554f6f12c794"
 
 # llama.cpp runs the local-GGUF describe choice (Setup → Describe model). Fetched as the
 # official prebuilt Windows CUDA release at this exact build; bump to adopt a newer one.
-LLAMA_CPP_BUILD = "b13171"
+LLAMA_CPP_BUILD = "b13599"
 LLAMA_CPP_RELEASES = "https://github.com/ggml-org/llama.cpp/releases/download"
 
 

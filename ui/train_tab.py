@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QSettings, QSize, QTimer, Signal, Slot
-from PySide6.QtGui import QColor, QIcon, QPainter
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -46,6 +46,7 @@ from core.train_metrics import parse_tqdm
 from ui.collapsible import CollapsibleBox
 from ui.gauge import DialRow
 from ui.run_progress import RunProgress
+from utils.styles import FIELD_LINE, PEACH, QUIET, TEAL, icon
 
 import re as _re
 
@@ -183,17 +184,17 @@ class TickBar(QWidget):
             if nxt is not None and pos == nxt[0]:
                 continue
             x = max(1, min(w - 1, int(w * (pos / self._total))))
-            painter.setPen(QColor("#d4af37") if pos <= self._current else QColor("#3a3a1f"))
+            painter.setPen(QColor(TEAL) if pos <= self._current else QColor(FIELD_LINE))
             painter.drawLine(x, 2, x, 13)
-        # the next upcoming set — a taller red/flame mark with a tiny label underneath
+        # the next upcoming set — a taller peach mark with a tiny label underneath
         if nxt is not None:
             pos, ep = nxt
             x = max(1, min(w - 1, int(w * (pos / self._total))))
-            painter.setPen(QColor("#ff7a18"))
+            painter.setPen(QColor(PEACH))
             painter.drawLine(x, 0, x, 15)
-            painter.setPen(QColor("#ff9a5c"))
+            painter.setPen(QColor(PEACH))
             f = painter.font()
-            f.setPixelSize(9)
+            f.setPixelSize(14)
             painter.setFont(f)
             label = f"next preview · epoch {ep}" if ep else "next preview"
             tw = painter.fontMetrics().horizontalAdvance(label)
@@ -612,18 +613,18 @@ class TrainTab(QWidget):
         left_layout = QVBoxLayout(left_widget)
         left_layout.setContentsMargins(20, 20, 12, 20)
         left_layout.setSpacing(14)
-        left_widget.setMinimumWidth(340)
+        left_widget.setMinimumWidth(400)
 
         # Crash-recovery banner (hidden unless an interrupted run is detected on launch)
         self._recovery_banner = QFrame()
-        self._recovery_banner.setStyleSheet(
-            "QFrame{background:#3a2f1a;border:1px solid #8a6d3b;border-radius:6px;}")
+        self._recovery_banner.setObjectName("recovery_banner")
         rb = QHBoxLayout(self._recovery_banner)
         self._recovery_label = QLabel("")
         self._recovery_label.setWordWrap(True)
         rb.addWidget(self._recovery_label, 1)
-        self._recovery_btn = QPushButton("Restore & Resume")
-        self._recovery_dismiss = QPushButton("✕")
+        self._recovery_btn = QPushButton("Restore && resume")
+        self._recovery_dismiss = QPushButton()
+        self._recovery_dismiss.setIcon(icon("close"))
         self._recovery_dismiss.setObjectName("af_icon_btn")
         self._recovery_dismiss.setFixedSize(28, 28)
         self._recovery_dismiss.setToolTip("Dismiss — don't resume this run")
@@ -638,33 +639,28 @@ class TrainTab(QWidget):
         self._past_runs = []
         self._past_box = QFrame()
         self._past_box.setObjectName("af_past_runs")
-        self._past_box.setStyleSheet(
-            "QFrame#af_past_runs{background:#15130e;border:1px solid #3a3a1f;border-radius:6px;}")
         pv = QVBoxLayout(self._past_box)
-        pv.setContentsMargins(10, 8, 10, 8)
+        pv.setContentsMargins(14, 12, 10, 12)
         pv.setSpacing(6)
         past_title = QLabel("Past runs")
-        past_title.setStyleSheet("font-size: 13px; font-weight: 700; color: #d4af37;")
+        past_title.setObjectName("label_heading")
         past_title.setToolTip("Train a finished run further from its last saved state, or "
                               "delete its training files once the LoRA is made.")
         pv.addWidget(past_title)
         past_holder = QWidget()
-        past_holder.setStyleSheet("background: transparent;")
         self._past_rows = QVBoxLayout(past_holder)
         self._past_rows.setContentsMargins(0, 0, 0, 0)
-        self._past_rows.setSpacing(4)
+        self._past_rows.setSpacing(14)
+        self._past_rows.setAlignment(Qt.AlignTop)
         past_scroll = QScrollArea()
         past_scroll.setWidgetResizable(True)
         past_scroll.setFrameShape(QFrame.NoFrame)
-        past_scroll.setStyleSheet("QScrollArea{background: transparent;}")
-        past_scroll.setMaximumHeight(220)
         past_scroll.setWidget(past_holder)
-        pv.addWidget(past_scroll)
+        pv.addWidget(past_scroll, 1)
         self._past_box.setVisible(False)
-        left_layout.addWidget(self._past_box)
 
-        title = QLabel("Training Status")
-        title.setStyleSheet("font-size: 16px; font-weight: 700; color: #d4af37;")
+        title = QLabel("This run")
+        title.setObjectName("label_heading")
         title.setToolTip("All run controls live on the Home page now — this tab is the live "
                          "preview: readiness, progress, log, and sample images.")
         left_layout.addWidget(title)
@@ -672,9 +668,7 @@ class TrainTab(QWidget):
         # Low-VRAM active indicator (hidden unless the user enabled+acknowledged it).
         self._lowvram_indicator = QLabel("")
         self._lowvram_indicator.setWordWrap(True)
-        self._lowvram_indicator.setStyleSheet(
-            "color: #ff9a5c; background:#2a1c10; border:1px solid #8a5a12; "
-            "border-radius:5px; padding:5px 8px; font-size:11px; font-weight:600;")
+        self._lowvram_indicator.setObjectName("label_note")
         self._lowvram_indicator.setVisible(False)
         left_layout.addWidget(self._lowvram_indicator)
 
@@ -684,6 +678,7 @@ class TrainTab(QWidget):
         self._readiness_summary.setWordWrap(True)
         self._readiness_summary.setObjectName("train_readiness")
         left_layout.addWidget(self._readiness_summary)
+        left_layout.addWidget(self._past_box, 1)
         self._style_readiness("dim")
 
         # Settings summary (static — collapsed at the bottom)
@@ -692,11 +687,6 @@ class TrainTab(QWidget):
         self._config_summary = QLabel(get_config_summary())
         self._config_summary.setObjectName("label_config_summary")
         self._config_summary.setWordWrap(True)
-        self._config_summary.setStyleSheet(
-            "font-family: Consolas, monospace; font-size: 11px; "
-            "color: #9a9aa2; background-color: #0c0b0a; "
-            "border: 1px solid #2a2a1e; border-radius: 5px; padding: 8px;"
-        )
         cg_layout.addWidget(self._config_summary)
 
         # Dataset path
@@ -714,7 +704,7 @@ class TrainTab(QWidget):
         ds_layout.addLayout(ds_row)
 
         # LoRA name — the required, lead-with-this field (large, bold, red while empty)
-        name_grp = QGroupBox("LoRA Name  ★ required")
+        name_grp = QGroupBox("LoRA name (required)")
         name_layout = QVBoxLayout(name_grp)
         self._lora_name_edit = QLineEdit()
         self._lora_name_edit.setPlaceholderText("Name this LoRA first — e.g. my_character_v1")
@@ -733,7 +723,7 @@ class TrainTab(QWidget):
         self._set_name_edit = QLineEdit()
         self._set_name_edit.setPlaceholderText("name this set")
         save_row.addWidget(self._set_name_edit, 1)
-        self._save_set_btn = QPushButton("💾 Save Set")
+        self._save_set_btn = QPushButton("Save set")
         save_row.addWidget(self._save_set_btn)
         sets_layout.addLayout(save_row)
 
@@ -742,17 +732,16 @@ class TrainTab(QWidget):
         self._sets_combo = QComboBox()
         self._sets_combo.setMinimumWidth(160)
         load_row.addWidget(self._sets_combo, 1)
-        self._load_set_btn = QPushButton("📂 Load")
-        from utils.styles import asset_url
-        self._delete_set_btn = QPushButton(" Delete")
-        self._delete_set_btn.setIcon(QIcon(asset_url("trash.png")))
-        self._delete_set_btn.setIconSize(QSize(14, 14))
+        self._load_set_btn = QPushButton("Load")
+        self._delete_set_btn = QPushButton("Delete")
+        self._delete_set_btn.setIcon(icon("trash"))
+        self._delete_set_btn.setIconSize(QSize(18, 18))
         load_row.addWidget(self._load_set_btn)
         load_row.addWidget(self._delete_set_btn)
         sets_layout.addLayout(load_row)
 
         restore_row = QHBoxLayout()
-        self._restore_caps_btn = QPushButton("↩ Restore captions")
+        self._restore_caps_btn = QPushButton("Restore captions")
         self._restore_caps_btn.setToolTip(
             "Put the selected set's autosaved caption files back into its dataset folder.\n"
             "Snapshots are saved automatically when captioning finishes and when the\n"
@@ -769,7 +758,7 @@ class TrainTab(QWidget):
 
         # Optimizer & Network — expanded and first in the Train Presets panel (users
         # asked to actually see the optimizer presets).
-        opt_box = CollapsibleBox("Optimizer & Network", expanded=True)
+        opt_box = CollapsibleBox("Optimizer && Network", expanded=True)
         opt_layout = opt_box.content_layout()
         opt_layout.setSpacing(6)
 
@@ -820,7 +809,7 @@ class TrainTab(QWidget):
 
         self._opt_note = QLabel(self._OPT_NOTES["prodigy"])
         self._opt_note.setWordWrap(True)
-        self._opt_note.setStyleSheet("font-size: 10px; color: #8a8a93; font-style: italic;")
+        self._opt_note.setObjectName("label_field")
         opt_layout.addWidget(self._opt_note)
 
         # Run Options (bucketing / state / continue / metadata) — static, collapsed
@@ -941,9 +930,9 @@ class TrainTab(QWidget):
 
         sample_btn_row = QHBoxLayout()
         self._sample_count_lbl = QLabel(f"{SAMPLE_COUNT} preview images per epoch.")
-        self._sample_count_lbl.setStyleSheet("color: #8a8a93; font-size: 11px;")
+        self._sample_count_lbl.setObjectName("label_field")
         sample_btn_row.addWidget(self._sample_count_lbl)
-        self._gen_prompts_btn = QPushButton(f"🎲 Grab {SAMPLE_COUNT} random captions")
+        self._gen_prompts_btn = QPushButton(f"Grab {SAMPLE_COUNT} random captions")
         self._gen_prompts_btn.setToolTip(
             "Fill the box with that many of the dataset's actual captions, chosen at random, "
             "so previews render from prompts that look exactly like the training data. "
@@ -987,7 +976,7 @@ class TrainTab(QWidget):
         self._target_steps_spin.valueChanged.connect(self._recalculate)
         target_row.addWidget(self._target_steps_spin)
         self._suggest_label = QLabel("")
-        self._suggest_label.setStyleSheet("color: #8a8a93; font-size: 11px; font-style: italic;")
+        self._suggest_label.setObjectName("label_field")
         target_row.addWidget(self._suggest_label)
         target_row.addStretch()
         calc_layout.addLayout(target_row)
@@ -1005,18 +994,13 @@ class TrainTab(QWidget):
 
         self._uncap_warn = QLabel(self._uncap_warning(SOFT_CAP_STEPS))
         self._uncap_warn.setWordWrap(True)
-        self._uncap_warn.setStyleSheet("color: #e0a93c; font-size: 11px;")
+        self._uncap_warn.setObjectName("label_note")
         self._uncap_warn.setVisible(False)
         calc_layout.addWidget(self._uncap_warn)
 
         self._step_calc_label = QLabel("No images loaded")
         self._step_calc_label.setObjectName("label_step_calc")
         self._step_calc_label.setWordWrap(True)
-        self._step_calc_label.setStyleSheet(
-            "color: #f4d160; font-size: 13px; font-weight: 600; "
-            "padding: 6px; background-color: #161208; "
-            "border: 1px solid #3a3a1f; border-radius: 5px;"
-        )
         calc_layout.addWidget(self._step_calc_label)
 
         # Action buttons
@@ -1027,22 +1011,21 @@ class TrainTab(QWidget):
         # Preview Config lives under Advanced — Start already regenerates the config
         # on every launch, so it's an inspection aid, not part of the main path. It
         # generates the real TOMLs and shows them (user feedback: config preview).
-        gen_btn = QPushButton("⚙ Preview Config Files")
-        gen_btn.setObjectName("btn_primary")
+        gen_btn = QPushButton("Preview Config Files")
         gen_btn.setToolTip("Generate the exact TOML files training will use and view them")
         gen_btn.clicked.connect(self._preview_config)
 
-        lowvram_btn = QPushButton("🧰 Low VRAM…")
+        lowvram_btn = QPushButton("Low VRAM…")
         lowvram_btn.setToolTip(LOWVRAM_TOOLTIP)
         lowvram_btn.clicked.connect(self._open_lowvram)
         btn_layout.addWidget(lowvram_btn)
         self._lowvram_btn = lowvram_btn
 
         forge_row = QHBoxLayout()
-        deliver_btn = QPushButton("📤 Deliver to Forge")
+        deliver_btn = QPushButton("Deliver to Forge")
         deliver_btn.setToolTip("Copy the trained LoRA into Forge's models/Lora folder")
         deliver_btn.clicked.connect(self._deliver_to_forge)
-        test_btn = QPushButton("🖼 Test in Forge")
+        test_btn = QPushButton("Test in Forge")
         test_btn.setToolTip("Render the LoRA via Forge's txt2img API and show the results")
         test_btn.clicked.connect(self._test_in_forge)
         forge_row.addWidget(deliver_btn)
@@ -1050,7 +1033,7 @@ class TrainTab(QWidget):
         self._forge_test_btn = test_btn
         btn_layout.addLayout(forge_row)
 
-        comfy_btn = QPushButton("📤 Deliver to ComfyUI")
+        comfy_btn = QPushButton("Deliver to ComfyUI")
         comfy_btn.setToolTip("Copy the trained LoRA into your ComfyUI models/loras folder "
                              "(set it in Setup → Forge / API)")
         comfy_btn.clicked.connect(self._deliver_to_comfyui)
@@ -1059,20 +1042,18 @@ class TrainTab(QWidget):
         self._config_path_label = QLabel("No config generated yet")
         self._config_path_label.setObjectName("label_field")
         self._config_path_label.setWordWrap(True)
-        self._config_path_label.setStyleSheet("font-size: 11px; color: #8a8a93;")
         btn_layout.addWidget(self._config_path_label)
 
         sep = QFrame()
         sep.setFrameShape(QFrame.HLine)
-        sep.setStyleSheet("color: #2a2a1e;")
         btn_layout.addWidget(sep)
 
         start_stop_row = QHBoxLayout()
-        self._start_btn = QPushButton("▶  Start Training")
+        self._start_btn = QPushButton("Start Training")
         self._start_btn.setObjectName("btn_start")
         self._start_btn.clicked.connect(lambda: self._start_training(confirm=True))
 
-        self._stop_btn = QPushButton("■  Stop Training")
+        self._stop_btn = QPushButton("Stop Training")
         self._stop_btn.setObjectName("btn_stop")
         self._stop_btn.setEnabled(False)
         self._stop_btn.clicked.connect(self._stop_training)
@@ -1119,8 +1100,7 @@ class TrainTab(QWidget):
         right_col.setSpacing(14)
         right_col.addWidget(btn_grp)
         adv_label = QLabel("Advanced (set once)")
-        adv_label.setStyleSheet("color: #6a6a72; font-size: 11px; font-weight: 600; "
-                                "letter-spacing: 1px; padding-top: 6px;")
+        adv_label.setObjectName("label_field")
         right_col.addWidget(adv_label)
         right_col.addWidget(gen_btn)
         for box in (sets_box, run_box, config_box):
@@ -1139,7 +1119,7 @@ class TrainTab(QWidget):
         left_scroll.setWidgetResizable(True)
         left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         left_scroll.setFrameShape(QFrame.NoFrame)
-        left_scroll.setMinimumWidth(360)
+        left_scroll.setMinimumWidth(412)
         left_scroll.setWidget(left_widget)
         splitter.addWidget(left_scroll)
 
@@ -1149,8 +1129,8 @@ class TrainTab(QWidget):
         right_layout.setContentsMargins(12, 20, 20, 20)
         right_layout.setSpacing(10)
 
-        log_title = QLabel("Training Progress & Log")
-        log_title.setStyleSheet("font-size: 16px; font-weight: 700; color: #d4af37;")
+        log_title = QLabel("Progress")
+        log_title.setObjectName("label_heading")
         right_layout.addWidget(log_title)
 
         # Thick shared progress widget (same one used on Home)
@@ -1161,7 +1141,7 @@ class TrainTab(QWidget):
         self._tickbar = TickBar()
         right_layout.addWidget(self._tickbar)
 
-        # Analog dials — Epoch / Loss / Speed / ETA, live from the training log
+        # Live readouts: Epoch / Loss / Speed / ETA, live from the training log
         self._dials = DialRow()
         right_layout.addWidget(self._dials)
 
@@ -1169,8 +1149,8 @@ class TrainTab(QWidget):
         # Grouped into one labeled, portrait-tiled row per epoch — newest on top — so
         # the earliest epoch that already looks right is obvious at a glance.
         preview_head = QHBoxLayout()
-        preview_title = QLabel("Live Preview")
-        preview_title.setStyleSheet("font-size: 12px; font-weight: 600; color: #8a8a93;")
+        preview_title = QLabel("Live preview")
+        preview_title.setObjectName("step_title")
         preview_head.addWidget(preview_title)
         preview_head.addStretch()
         right_layout.addLayout(preview_head)
@@ -1181,7 +1161,7 @@ class TrainTab(QWidget):
         self._preview_grid.setVerticalSpacing(8)
         self._preview_grid.setAlignment(Qt.AlignTop | Qt.AlignLeft)
         self._preview_hint = QLabel("Preview images appear here as training reaches each tick mark above.")
-        self._preview_hint.setStyleSheet("font-size: 11px; color: #8a8a93; font-style: italic;")
+        self._preview_hint.setObjectName("label_field")
         self._preview_grid.addWidget(self._preview_hint, 0, 0, 1, PREVIEW_COLS)
         self._preview_scroll = QScrollArea()
         self._preview_scroll.setWidgetResizable(True)
@@ -1199,11 +1179,6 @@ class TrainTab(QWidget):
         self._log_edit = QTextEdit()
         self._log_edit.setReadOnly(True)
         self._log_edit.setObjectName("log_output")
-        self._log_edit.setStyleSheet(
-            "font-family: Consolas, monospace; font-size: 12px; "
-            "background-color: #0c0b0a; color: #c6c6ce; "
-            "border: 1px solid #2a2a1e; border-radius: 5px;"
-        )
         self._log_edit.setMinimumHeight(110)
         right_layout.addWidget(self._log_edit, 1)
 
@@ -1341,11 +1316,14 @@ class TrainTab(QWidget):
         return self._subject_combo.currentText().strip().lower().startswith("art style")
 
     def _style_readiness(self, level: str):
-        """Color the readiness summary: 'dim' (no dataset), 'ok' (green), 'warn' (amber)."""
-        color = {"dim": "#8a8a93", "ok": "#7ed957", "warn": "#e0a93c"}.get(level, "#8a8a93")
-        self._readiness_summary.setStyleSheet(
-            f"color:{color}; font-size:12px; font-weight:600; padding:6px 8px; "
-            "background-color:#161208; border:1px solid #3a3a1f; border-radius:5px;")
+        """Mark the readiness summary: 'dim' (no dataset), 'ok' or 'warn' (needs a look)."""
+        self._set_level(self._readiness_summary, level)
+
+    @staticmethod
+    def _set_level(label: QLabel, level: str):
+        label.setProperty("level", level)
+        label.style().unpolish(label)
+        label.style().polish(label)
 
     def _refresh_readiness_summary(self):
         """Recompute the at-a-glance readiness line from the loaded dataset folder."""
@@ -1404,25 +1382,15 @@ class TrainTab(QWidget):
             self.set_dataset(folder, count)
 
     def _update_name_required_style(self):
-        """Red outline + bold gold text on the required LoRA-name field while it's empty."""
-        empty = not self._lora_name_edit.text().strip()
-        if empty:
-            self._lora_name_edit.setStyleSheet(
-                "QLineEdit { font-size: 16px; font-weight: 700; color: #f4d160; "
-                "border: 2px solid #b8442e; border-radius: 6px; padding: 4px 10px; }"
-                "QLineEdit:focus { border: 2px solid #d4af37; }"
-            )
-        else:
-            self._lora_name_edit.setStyleSheet(
-                "QLineEdit { font-size: 16px; font-weight: 700; color: #f4d160; "
-                "border: 1px solid #3a3a1f; border-radius: 6px; padding: 4px 10px; }"
-                "QLineEdit:focus { border: 1px solid #d4af37; }"
-            )
+        """Outline the required LoRA-name field while it's empty."""
+        edit = self._lora_name_edit
+        edit.setProperty("missing", "false" if edit.text().strip() else "true")
+        edit.style().unpolish(edit)
+        edit.style().polish(edit)
 
     def _on_lora_name_changed(self):
         # Reset config path label when name changes
         self._config_path_label.setText("Config not yet generated.")
-        self._config_path_label.setStyleSheet("font-size: 11px; color: #8a8a93;")
         self._refresh_resume_option()
 
     def build_run_definition(self):
@@ -1698,7 +1666,7 @@ class TrainTab(QWidget):
             detail += f" · {run.problem}"
         elif run.status in (run_manifest.RUNNING, run_manifest.INTERRUPTED):
             detail += " · stopped early"
-        label = QLabel(f"<b>{run.name}</b><br><span style='color:#8a8a93;'>{detail}</span>")
+        label = QLabel(f"<b>{run.name}</b><br><span style='color:{QUIET};'>{detail}</span>")
         label.setWordWrap(True)
         label.setToolTip(run.run_dir)
         top.addWidget(label, 1)
@@ -1728,7 +1696,8 @@ class TrainTab(QWidget):
             + (f" Boosted now: {', '.join(boosted)}." if boosted else ""))
         boost.clicked.connect(lambda _=False, r=run: self._boost_run(r))
         h.addWidget(boost)
-        delete = QPushButton("✕")
+        delete = QPushButton()
+        delete.setIcon(icon("close"))
         delete.setObjectName("af_icon_btn")
         delete.setFixedSize(28, 28)
         delete.setEnabled(not busy)
@@ -2181,17 +2150,8 @@ class TrainTab(QWidget):
         self._update_sample_schedule()
 
     def _style_step_calc(self, level: str):
-        """Color the step-calc readout by exposure safety: ok (gold) / warn (amber) / over (red)."""
-        color, bg, border = {
-            "ok": ("#f4d160", "#161208", "#3a3a1f"),
-            "warn": ("#e0a93c", "#241a0a", "#6e5320"),
-            "over": ("#ff6b5c", "#2a1210", "#7a2a22"),
-        }.get(level, ("#f4d160", "#161208", "#3a3a1f"))
-        self._step_calc_label.setStyleSheet(
-            f"color: {color}; font-size: 13px; font-weight: 600; "
-            f"padding: 6px; background-color: {bg}; "
-            f"border: 1px solid {border}; border-radius: 5px;"
-        )
+        """Mark the step-calc readout by exposure safety: ok / warn / over."""
+        self._set_level(self._step_calc_label, level)
 
     def _kohya_config_kwargs(self, run_dir: str) -> dict:
         """generate_configs arguments for the current UI, writing under run_dir."""
@@ -2256,10 +2216,7 @@ class TrainTab(QWidget):
             self._config_path = main_cfg
             self._dataset_config_path = dataset_cfg
             self._config_path_label.setText(
-                f"✔ Config: {main_cfg}\n✔ Dataset: {dataset_cfg}"
-            )
-            self._config_path_label.setStyleSheet(
-                "font-size: 11px; color: #d4af37;"
+                f"Config: {main_cfg}\nDataset: {dataset_cfg}"
             )
             self.status_message.emit(f"Config generated: {main_cfg}")
         except Exception as e:
@@ -2287,16 +2244,14 @@ class TrainTab(QWidget):
         viewer = QTextEdit()
         viewer.setReadOnly(True)
         viewer.setPlainText("\n\n".join(parts))
-        viewer.setStyleSheet(
-            "font-family: Consolas, monospace; font-size: 11px; color: #c9c9ce; "
-            "background-color: #0c0b0a; border: 1px solid #2a2a1e; border-radius: 5px;")
+        viewer.setObjectName("log_view")
         viewer.setMinimumHeight(420)
         modal = ForgeModal(
-            self.window(), title="Config Preview", eyebrow="Step 02 · Inspect",
+            self.window(), title="Config Preview",
             subtitle="The exact files the trainer reads — regenerated from the current settings.",
             max_width=760)
         modal.body.addWidget(viewer)
-        modal.add_footer_button("Close", primary=True).clicked.connect(modal.close_modal)
+        modal.add_footer_button("Close").clicked.connect(modal.close_modal)
         modal.open()
 
     def _start_training(self, confirm: bool = True):
@@ -2511,7 +2466,7 @@ class TrainTab(QWidget):
         if resuming:
             mode = f"↻ RESUME from {Path(self._resume_state_path).name}"
         else:
-            mode = "✦ Fresh run"
+            mode = "Fresh run"
         previews = f"{Path(run_dir) / 'sample'}"
         if self._app_settings is not None:
             if self._app_settings.get("sample_enable"):
@@ -2527,19 +2482,12 @@ class TrainTab(QWidget):
             f"• Exact config files → “Show Details…” below"
         )
         box = QMessageBox(self)
-        # the brand badge instead of the stock "?" — launch is the ceremony moment
-        from PySide6.QtGui import QPixmap
-        from utils.styles import asset_url
-        _badge = QPixmap(asset_url("emblem.png"))
-        if not _badge.isNull():
-            box.setIconPixmap(_badge.scaledToHeight(64, Qt.SmoothTransformation))
-        else:
-            box.setIcon(QMessageBox.Question)
+        box.setIcon(QMessageBox.Question)
         box.setWindowTitle("Start Training")
         box.setText(f"Start run “{name}”?")
         box.setInformativeText(info)
         box.setDetailedText(self._config_preview_text())
-        start_btn = box.addButton("▶  Start", QMessageBox.AcceptRole)
+        start_btn = box.addButton("Start", QMessageBox.AcceptRole)
         box.addButton("Cancel", QMessageBox.RejectRole)
         box.setDefaultButton(start_btn)
         box.exec()
@@ -2686,10 +2634,6 @@ class TrainTab(QWidget):
             prompt_btn.setObjectName("preview_prompt_link")
             prompt_btn.setCursor(Qt.PointingHandCursor)
             prompt_btn.setFlat(True)
-            prompt_btn.setStyleSheet(
-                "QPushButton#preview_prompt_link { color: #8a8a93; font-size: 10px; "
-                "text-decoration: underline; border: none; background: transparent; padding-top: 2px; }"
-                "QPushButton#preview_prompt_link:hover { color: #d4af37; }")
             prompt_btn.clicked.connect(lambda _checked=False, p=path: self._show_prompt_for(p))
             tile = QWidget()
             tile_layout = QVBoxLayout(tile)
@@ -2708,12 +2652,10 @@ class TrainTab(QWidget):
             if row > 0:
                 divider = QFrame()
                 divider.setFrameShape(QFrame.HLine)
-                divider.setStyleSheet("background-color: #2a2a1e; max-height: 1px; border: none;")
                 self._preview_grid.addWidget(divider, row, 0, 1, cols)
                 row += 1
-            band = QLabel(label.upper())
-            band.setStyleSheet("color: #f4d160; font-size: 11px; font-weight: 700; "
-                               "letter-spacing: 1px; padding-top: 4px;")
+            band = QLabel(label)
+            band.setObjectName("step_title")
             self._preview_grid.addWidget(band, row, 0, 1, cols)
             row += 1
             shown = 0

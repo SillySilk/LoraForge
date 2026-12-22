@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QSettings, QSize, QTimer, Signal
-from PySide6.QtGui import QPixmap, QImage, QIcon
+from PySide6.QtGui import QPixmap, QImage
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -41,6 +41,7 @@ from core.joycaption import JoyCaptionProcess
 from core.describe_models import read_describe_defaults
 from core.settings import SETTINGS_ORG, SETTINGS_APP, AppSettings
 from ui.image_editor import ImageEditorDialog
+from utils.styles import DEEP, INK, OFF, PEACH, TEAL, icon
 
 THUMB_SIZE = 220
 GRID_COLS = 4
@@ -108,7 +109,7 @@ class ImageCard(QWidget):
     cast_clicked = Signal(str)   # emits image_path when the Cast button is clicked
     opened = Signal(str)         # emits image_path when the thumbnail is clicked
 
-    _STATUS_COLOR = {"done": "#8fa86b", "partial": "#ff7a18", "bare": "#6a6a72"}
+    _STATUS_COLOR = {"done": TEAL, "partial": PEACH, "bare": OFF}
     _STATUS_TIP = {"done": "Captioned", "partial": "Partial — needs Combine", "bare": "No caption yet"}
 
     def __init__(self, image_path: str, txt_path: str, caption: str, cast_count: int = 0,
@@ -157,30 +158,25 @@ class ImageCard(QWidget):
 
         # Trash can rides the thumbnail's top-right corner — always visible (the old
         # spot beside the filename was easy to miss; deleting a double must be one
-        # obvious click). Drawn icon, not the 🗑 emoji: none of the app's font stacks
+        # obvious click). Drawn icon, not an emoji: none of the app's font stacks
         # (Segoe UI / Malgun Gothic / Segoe UI Symbol) carry that glyph, so Qt rendered
         # a plain tofu square instead of a can.
-        from utils.styles import asset_url
         self._delete_btn = QPushButton("", self._thumb_label)
-        self._delete_btn.setIcon(QIcon(asset_url("trash.png")))
-        self._delete_btn.setIconSize(QSize(15, 15))
-        self._delete_btn.setFixedSize(26, 26)
+        self._delete_btn.setIcon(icon("trash"))
+        self._delete_btn.setObjectName("thumb_delete")
+        self._delete_btn.setIconSize(QSize(18, 18))
+        self._delete_btn.setFixedSize(30, 30)
         self._delete_btn.setToolTip("Delete this image and its caption files")
         self._delete_btn.setCursor(Qt.PointingHandCursor)
-        self._delete_btn.move(THUMB_SIZE - 26 - 7, 7)
-        self._delete_btn.setStyleSheet(
-            "QPushButton { background-color: rgba(12,11,10,0.82); border: 1px solid #3a3a1f;"
-            " border-radius: 13px; }"
-            "QPushButton:hover { border: 1px solid #e05050;"
-            " background-color: rgba(42,20,16,0.92); }")
+        self._delete_btn.move(THUMB_SIZE - 30 - 7, 7)
         self._delete_btn.clicked.connect(self._on_delete_clicked)
 
-        # "DOUBLE" badge (bottom-right, amber) — shown when another file shares this
+        # "Double" badge (bottom-right) — shown when another file shares this
         # stem; the pair silently shares one caption file. Hidden by default.
-        self._dup_badge = QLabel("DOUBLE", self._thumb_label)
+        self._dup_badge = QLabel("Double", self._thumb_label)
         self._dup_badge.setStyleSheet(
-            "background-color: rgba(42,32,10,0.92); color: #ffb84d; border: 1px solid #b8860b;"
-            " border-radius: 8px; padding: 1px 7px; font-size: 10px; font-weight: 700;")
+            f"background-color: {PEACH}; color: {INK}; border-radius: 6px; padding: 2px 8px;"
+            " font-size: 14px; font-weight: 700;")
         self._dup_badge.adjustSize()
         self._dup_badge.move(THUMB_SIZE - self._dup_badge.width() - 7,
                              THUMB_SIZE - self._dup_badge.height() - 7)
@@ -202,7 +198,8 @@ class ImageCard(QWidget):
         self._caption_preview.setObjectName("image_caption_preview")
         self._caption_preview.setWordWrap(True)
         self._caption_preview.setFixedWidth(THUMB_SIZE)
-        self._caption_preview.setFixedHeight(34)
+        self._caption_preview.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        self._caption_preview.setFixedHeight(36)
         self._caption_preview.setCursor(Qt.PointingHandCursor)
         self._set_preview_text(caption)
         layout.addWidget(self._caption_preview)
@@ -210,11 +207,9 @@ class ImageCard(QWidget):
         self.setFixedWidth(THUMB_SIZE + 20)
 
     def _apply_status_dot(self):
-        color = self._STATUS_COLOR.get(self._status, "#6a6a72")
+        color = self._STATUS_COLOR.get(self._status, OFF)
         self._status_dot.setStyleSheet(
-            f"color:{color}; background:#0c0b0aee; border-radius:7px; font-size:12px;")
-        self._status_dot.setText("●")
-        self._status_dot.setAlignment(Qt.AlignCenter)
+            f"background: {color}; border: 2px solid {INK}; border-radius: 7px;")
         self._status_dot.setToolTip(self._STATUS_TIP.get(self._status, ""))
 
     def matches(self, query: str, mode: str) -> bool:
@@ -247,18 +242,18 @@ class ImageCard(QWidget):
 
     @staticmethod
     def _cast_label(n: int) -> str:
-        return f"👤 Cast ({n})" if n else "👤 Cast"
+        return f"Cast ({n})" if n else "Cast"
 
     def set_cast_count(self, n: int):
         self._cast_btn.setText(self._cast_label(n))
 
     def mark_duplicate(self, other_names: list):
-        """Show/hide the DOUBLE badge. `other_names` = images sharing this stem."""
+        """Show/hide the Double badge. `other_names` = images sharing this stem."""
         if other_names:
             self._dup_badge.setToolTip(
                 "Same name as " + ", ".join(other_names) + " — these files share ONE "
                 "caption (.txt), so this picture trains at double exposure. "
-                "Keep one and delete the rest (🗑).")
+                "Keep one and delete the rest.")
             self._dup_badge.show()
         else:
             self._dup_badge.hide()
@@ -272,7 +267,7 @@ class ImageCard(QWidget):
             img.thumbnail((THUMB_SIZE, THUMB_SIZE), Image.LANCZOS)
 
             # Pad to exact THUMB_SIZE x THUMB_SIZE with dark background
-            padded = Image.new("RGB", (THUMB_SIZE, THUMB_SIZE), (14, 14, 30))
+            padded = Image.new("RGB", (THUMB_SIZE, THUMB_SIZE), DEEP)
             offset_x = (THUMB_SIZE - img.width) // 2
             offset_y = (THUMB_SIZE - img.height) // 2
             if img.mode == "RGBA":
@@ -289,9 +284,6 @@ class ImageCard(QWidget):
             self._thumb_label.setPixmap(pixmap)
         except Exception:
             self._thumb_label.setText("No preview")
-            self._thumb_label.setStyleSheet(
-                "background-color: #0c0b0a; color: #4a4a44; font-size: 11px;"
-            )
 
     def _on_delete_clicked(self):
         """Emit signal to request deletion of this image."""
@@ -433,7 +425,7 @@ class DatasetTab(QWidget):
     # ------------------------------------------------------------------
 
     def _build_process_chain(self) -> list:
-        """Steps the ▶ Process / Home auto-pipeline runs, in order: the caption style's."""
+        """Steps the Run captioning / Home auto-pipeline runs, in order: the caption style's."""
         from core.caption_runner import chain_for_style
         return chain_for_style(self._caption_style_now())
 
@@ -455,7 +447,7 @@ class DatasetTab(QWidget):
         total = c["total"]
 
         def fmt(n):
-            return f"✓ {n}/{total}" if (total and n) else "— not run"
+            return f"{n}/{total}" if (total and n) else "not run"
         self._step1_status.setText(fmt(c["tags"]))
         self._step2_status.setText(fmt(c["nl"]))
         self._step4_status.setText(fmt(c["txt"]))
@@ -519,7 +511,7 @@ class DatasetTab(QWidget):
         toolbar = QHBoxLayout()
         toolbar.setSpacing(12)
         self._set_name_label = QLabel("No set loaded")
-        self._set_name_label.setObjectName("af_screen_eyebrow")
+        self._set_name_label.setObjectName("label_heading")
         toolbar.addWidget(self._set_name_label)
         self._status_summary = QLabel("")
         self._status_summary.setObjectName("label_field")
@@ -528,7 +520,7 @@ class DatasetTab(QWidget):
         self._path_label = QLabel("No folder loaded")
         self._count_label = QLabel("Image count: 0")
         toolbar.addStretch()
-        clear_all_btn = QPushButton("🧹 Clear Captions")
+        clear_all_btn = QPushButton("Clear captions")
         clear_all_btn.setObjectName("btn_danger")
         clear_all_btn.setToolTip("Delete all .txt, .tags, and .nl caption files in this folder (images untouched)")
         clear_all_btn.clicked.connect(self._clear_all_captions)
@@ -549,7 +541,7 @@ class DatasetTab(QWidget):
         self._seg_buttons = {}
         seg = QHBoxLayout()
         seg.setSpacing(0)
-        for mode, text in [("all", "All"), ("captioned", "Captioned"), ("needs", "Needs Work")]:
+        for mode, text in [("all", "All"), ("captioned", "Captioned"), ("needs", "Needs work")]:
             b = QPushButton(text)
             b.setObjectName("af_segment")
             b.setCheckable(True)
@@ -560,7 +552,7 @@ class DatasetTab(QWidget):
             seg.addWidget(b)
         filter_row.addLayout(seg)
 
-        self._validate_names_btn = QPushButton("✓ Validate Names")
+        self._validate_names_btn = QPushButton("Validate Names")
         self._validate_names_btn.setObjectName("btn_primary")
         self._validate_names_btn.setToolTip(
             "Check filenames against NAME_SERIAL_CATEGORY and auto-format them to convention")
@@ -689,7 +681,7 @@ class DatasetTab(QWidget):
         header.addStretch()
         v.addLayout(header)
 
-        self._process_btn = QPushButton("📝 Run captioning")
+        self._process_btn = QPushButton("Run captioning")
         self._process_btn.setObjectName("btn_primary")
         self._process_btn.setToolTip("Caption all images: run the enabled steps in order using your saved settings")
         self._process_btn.clicked.connect(self._process_clicked)
@@ -699,8 +691,8 @@ class DatasetTab(QWidget):
         self._phase_label.setObjectName("step_status")
         v.addWidget(self._phase_label)
 
-        self._steps_toggle = QPushButton("Individual steps ▾")
-        self._steps_toggle.setObjectName("btn_ponify")
+        self._steps_toggle = QPushButton("Individual steps")
+        self._steps_toggle.setIcon(icon("chevron"))
         self._steps_toggle.setCheckable(True)
         self._steps_toggle.toggled.connect(self._on_steps_toggled)
         v.addWidget(self._steps_toggle)
@@ -712,21 +704,21 @@ class DatasetTab(QWidget):
         sb.setContentsMargins(0, 0, 0, 0)
         sb.setSpacing(2)
 
-        self._autotag_btn = QPushButton("🏷 Tag")
+        self._autotag_btn = QPushButton("Tag")
         self._autotag_btn.setToolTip("Auto-generate booru tags (.tags)")
         self._autotag_btn.clicked.connect(self._open_tagger_dialog)
 
-        self._describe_btn = QPushButton("📝 Describe")
+        self._describe_btn = QPushButton("Describe")
         self._describe_btn.setToolTip("Natural-language captions with JoyCaption (.nl)")
         self._describe_btn.clicked.connect(self._describe_joycaption)
 
-        self._combine_btn = QPushButton("🧩 Combine")
+        self._combine_btn = QPushButton("Combine")
         self._combine_btn.setToolTip("Merge .nl + .tags (with trigger/prefix) into training .txt")
         self._combine_btn.clicked.connect(self._open_combine_dialog)
 
-        self._step1_status = QLabel("— not run")
-        self._step2_status = QLabel("— not run")
-        self._step4_status = QLabel("— not run")
+        self._step1_status = QLabel("not run")
+        self._step2_status = QLabel("not run")
+        self._step4_status = QLabel("not run")
 
         steps_btn_row = QHBoxLayout()
         steps_btn_row.setSpacing(4)
@@ -737,12 +729,10 @@ class DatasetTab(QWidget):
             (self._describe_btn, self._step2_status),
             (self._combine_btn, self._step4_status),
         ):
-            btn.setObjectName("btn_step_compact")
             btn.setMinimumHeight(28)
             steps_btn_row.addWidget(btn, 1)
             status.setObjectName("step_status")
             status.setAlignment(Qt.AlignCenter)
-            status.setStyleSheet("font-size: 9px;")
             steps_status_row.addWidget(status, 1)
         sb.addLayout(steps_btn_row)
         sb.addLayout(steps_status_row)
@@ -750,7 +740,7 @@ class DatasetTab(QWidget):
         self._steps_box.setVisible(False)
         v.addWidget(self._steps_box)
 
-        self._stop_caption_btn = QPushButton("■ Stop")
+        self._stop_caption_btn = QPushButton("Stop")
         self._stop_caption_btn.setObjectName("btn_stop")
         self._stop_caption_btn.setToolTip("Stop the running process (completed captions are kept)")
         self._stop_caption_btn.setEnabled(False)
@@ -762,7 +752,8 @@ class DatasetTab(QWidget):
         lp.setContentsMargins(0, 6, 0, 0)
         lp.setSpacing(4)
         self._caption_bar = QProgressBar()
-        self._caption_bar.setTextVisible(True)
+        self._caption_bar.setTextVisible(False)
+        self._caption_bar.setFixedHeight(10)
         self._caption_bar.setRange(0, 1)
         self._caption_bar.setValue(0)
         self._caption_file = QLabel("")
@@ -780,7 +771,7 @@ class DatasetTab(QWidget):
 
     def _on_steps_toggled(self, checked: bool):
         self._steps_box.setVisible(checked)
-        self._steps_toggle.setText("Individual steps ▴" if checked else "Individual steps ▾")
+        self._steps_toggle.setIcon(icon("chevron-up" if checked else "chevron"))
 
     def _show_caption_help(self):
         QMessageBox.information(
@@ -788,7 +779,7 @@ class DatasetTab(QWidget):
             "Run the steps in order. Tag adds booru tags, Describe writes a plain-English "
             "draft, and Combine merges your trigger word + draft + tags into the .txt files "
             "the trainer reads.\n\n"
-            "▶ Process runs all three steps in order with your saved settings. Open "
+            "Run captioning runs all three steps in order with your saved settings. Open "
             "'Individual steps' to run just one. Name recurring characters on the Characters "
             "tab so the captions use real names instead of guessing."
         )
@@ -1511,7 +1502,7 @@ class DatasetTab(QWidget):
         if line:
             self._tagger_log.append(line)
         self._describe_btn.setEnabled(False)
-        self._describe_btn.setText("📝 Captioning…")
+        self._describe_btn.setText("Captioning…")
         self._joycaption.start(
             sdscripts_path=self._sdscripts_path,
             image_folder=self._folder_path,
@@ -1551,7 +1542,7 @@ class DatasetTab(QWidget):
 
     def _on_joycaption_finished(self, success: bool):
         self._describe_btn.setEnabled(True)
-        self._describe_btn.setText("📝 Describe")
+        self._describe_btn.setText("Describe")
         written = self._end_caption()
         self._refresh_step_status()
         if self._caption_stopped:
@@ -1788,7 +1779,7 @@ class DatasetTab(QWidget):
         self._tagger_log.clear()
         self._tagger_log.append("⚠ Do not close the app while tagging/downloading is in progress.\n")
         self._autotag_btn.setEnabled(False)
-        self._autotag_btn.setText("🏷 Tagging…")
+        self._autotag_btn.setText("Tagging…")
 
         self._tagger.start(
             sdscripts_path=self._sdscripts_path,
@@ -1808,7 +1799,7 @@ class DatasetTab(QWidget):
         self._tagger_log.clear()
         self._tagger_log.append("⚠ Do not close the app while tagging/downloading is in progress.\n")
         self._autotag_btn.setEnabled(False)
-        self._autotag_btn.setText("🏷 Tagging…")
+        self._autotag_btn.setText("Tagging…")
         self._tagger.start(
             sdscripts_path=self._sdscripts_path,
             image_folder=self._folder_path,
@@ -1836,7 +1827,7 @@ class DatasetTab(QWidget):
 
     def _on_tagger_finished(self, success: bool):
         self._autotag_btn.setEnabled(True)
-        self._autotag_btn.setText("🏷 Tag")
+        self._autotag_btn.setText("Tag")
         written = self._end_caption()
         self._refresh_step_status()
         if self._caption_stopped:

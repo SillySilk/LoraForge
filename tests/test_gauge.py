@@ -44,4 +44,4 @@ def test_gauge_paint_uses_resolved_family(monkeypatch):
     )
     d = DialRow()
     d.epoch.grab()  # offscreen render forces a paintEvent
-    assert calls and all(r == "type" for r in calls)
+    assert calls and all(r == "body" for r in calls)

@@ -28,7 +28,7 @@ class LowVramDialog(QDialog):
             "default and only for this session."
         )
         blurb.setWordWrap(True)
-        blurb.setStyleSheet("color: #c9c08a;")
+        blurb.setObjectName("label_field")
         root.addWidget(blurb)
 
         self._enable_chk = QCheckBox("Enable Low-VRAM mode")

@@ -16,17 +16,30 @@ from utils import styles
 _app = QApplication.instance() or QApplication([])
 
 
-def test_palette_and_selectors_present():
+def test_stylesheet_covers_the_named_widgets():
     s = styles.DARK_STYLESHEET
-    assert "#d4af37" in s          # gold
-    assert "#0a0a0b" in s          # base black
-    assert "#c6c6ce" in s          # silver text
-    # old purple accent fully gone
-    assert "#c084fc" not in s
-    assert "#533483" not in s
-    for sel in ("#btn_primary", "#btn_start", "#btn_stop", "#image_card",
-                "#label_section", "#nav_button", "#app_title"):
+    for sel in ("#btn_start", "#btn_stop", "#image_card", "#label_section", "#af_nav",
+                "#af_screen_title"):
         assert sel in s, sel
+
+
+def test_every_picture_the_stylesheet_names_exists():
+    import re
+    urls = re.findall(r"url\(([^)]+)\)", styles.DARK_STYLESHEET)
+    assert urls and all(Path(u).is_file() for u in urls)
+    assert Path(styles.asset_url("anvil.webp")).is_file()
+
+
+def test_every_icon_used_in_the_ui_exists():
+    import re
+    root = Path(__file__).resolve().parents[1]
+    used = set()
+    for f in (root / "ui").glob("*.py"):
+        text = f.read_text(encoding="utf-8")
+        for call in re.findall(r"\bicon\(([^)]*)\)", text):
+            used |= set(re.findall(r'"([a-z-]+)"', call))
+    assert used and all(not styles.icon(n).isNull() for n in used)
+    assert all((root / "assets" / "icons" / f"{n}.svg").is_file() for n in used)
 
 
 def test_stylesheet_applies_without_error():
@@ -56,11 +69,10 @@ def _content_width(object_name: str, w: int, h: int) -> int:
 @pytest.mark.parametrize(
     "object_name, w, h",
     [
-        ("af_collapse_btn", 26, 26),   # ‹ › sidebar collapse / expand
-        ("af_icon_btn", 26, 26),       # ↑ ↓ ✕ batch row: move up, move down, remove
-        ("af_icon_btn", 28, 28),       # ✕ train recovery dismiss
-        ("af_icon_btn", 36, 36),       # i home info
-        ("af_modal_close", 32, 32),    # ✕ modal close
+        ("af_collapse_btn", 26, 26),   # sidebar collapse / expand
+        ("af_icon_btn", 32, 32),       # batch row: move up, move down, remove
+        ("af_icon_btn", 28, 28),       # train recovery dismiss
+        ("af_modal_close", 32, 32),    # modal close
     ],
 )
 def test_square_icon_buttons_leave_room_for_their_glyph(object_name, w, h):

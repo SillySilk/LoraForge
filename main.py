@@ -49,13 +49,13 @@ def build_app(argv=None):
     except Exception as e:  # never keep the app from opening
         imported = [f"Krea Forge import failed: {e}"]
 
-    # App / taskbar icon (the forge emblem)
+    # App / taskbar icon (from the painting)
     _icon = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "icon.ico")
     if os.path.exists(_icon):
         app.setWindowIcon(QIcon(_icon))
 
-    # Register the bundled forge fonts, then apply the stylesheet with the user's
-    # font preference resolved (forge faces by default; see utils/fonts.py).
+    # Register the bundled fonts, then apply the stylesheet with the user's
+    # font preference resolved (the bundled faces by default; see utils/fonts.py).
     from utils.fonts import apply_app_font
     load_app_fonts()
     apply_app_font(app)

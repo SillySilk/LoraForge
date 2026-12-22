@@ -1,45 +1,31 @@
-"""Analog semicircular gauges for the Train monitor (Epoch / Loss / Speed / ETA).
+"""The four live training readouts on the Train screen: Epoch, Loss, Speed, ETA.
 
-Each :class:`Gauge` custom-paints a 180° dial: a dim track, a molten-gold filled
-arc + needle for the current value, a big value readout, and a label. The Loss
-gauge is *zoned* — its fill colour reflects a health band (green/amber/red) fed
-in via :meth:`set`. :class:`DialRow` lays four of them out in a row.
+Each :class:`Gauge` shows its label, the current value in large figures and a thin
+bar for how far along it is. :class:`DialRow` lays the four out in a row.
 """
-
 from __future__ import annotations
 
-import math
-
-from PySide6.QtCore import Qt, QRectF, QPointF
-from PySide6.QtGui import QPainter, QPen, QColor, QFont
+from PySide6.QtCore import Qt, QRectF
+from PySide6.QtGui import QPainter, QColor, QFont
 from PySide6.QtWidgets import QWidget, QHBoxLayout, QFrame
 
 from utils.fonts import primary_family
-
-_TRACK = QColor("#2a2a1e")
-_GOLD = QColor("#d4af37")
-_GOLD_HI = QColor("#f4d160")
-_MUTE = QColor("#8a8a93")
-_CREAM = QColor("#e8e0c8")
+from utils.styles import BUTTON, CREAM, QUIET, TEAL
 
 
 class Gauge(QWidget):
     def __init__(self, label: str, parent=None):
         super().__init__(parent)
-        self._label = label.upper()
+        self._label = label
         self._value_text = "—"
         self._frac = 0.0
-        self._fill = _GOLD
         self._note = ""
-        self.setMinimumSize(128, 104)
+        self.setMinimumSize(96, 74)
 
-    def set(self, value_text: str, fraction: float, fill: QColor | None = None,
-            note: str = "") -> None:
-        """Update the readout: display text, 0..1 needle fraction, optional fill
-        colour (for the zoned Loss dial) and a small note under the label."""
+    def set(self, value_text: str, fraction: float, note: str = "") -> None:
+        """Update the readout: value text, 0..1 bar fill and a small note after the label."""
         self._value_text = value_text
         self._frac = max(0.0, min(1.0, float(fraction)))
-        self._fill = fill or _GOLD
         self._note = note
         self.update()
 
@@ -47,48 +33,28 @@ class Gauge(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
         w, h = self.width(), self.height()
-        pad = 12
-        r = min((w - 2 * pad) / 2.0, h - 2 * pad - 14)
-        cx, cy = w / 2.0, pad + r + 2
-        rect = QRectF(cx - r, cy - r, 2 * r, 2 * r)
-
-        # dim track (top semicircle)
-        pen = QPen(_TRACK, 7, Qt.SolidLine, Qt.RoundCap)
-        p.setPen(pen)
-        p.drawArc(rect, 0, 180 * 16)
-
-        # filled arc from the left end up to the value
-        angle = 180.0 * (1.0 - self._frac)              # degrees, 3 o'clock = 0
-        pen.setColor(self._fill)
-        p.setPen(pen)
-        p.drawArc(rect, int(angle * 16), int((180.0 - angle) * 16))
-
-        # needle
-        rad = math.radians(angle)
-        tip = QPointF(cx + (r - 2) * math.cos(rad), cy - (r - 2) * math.sin(rad))
-        npen = QPen(_GOLD_HI, 2.4, Qt.SolidLine, Qt.RoundCap)
-        p.setPen(npen)
-        p.drawLine(QPointF(cx, cy), tip)
-        p.setBrush(_GOLD_HI)
+        font = QFont(primary_family("body"))
+        font.setPixelSize(14)
+        p.setFont(font)
+        p.setPen(QColor(QUIET))
+        text = f"{self._label}, {self._note}" if self._note else self._label
+        p.drawText(QRectF(0, 0, w, 20), Qt.AlignLeft | Qt.AlignVCenter, text)
+        font.setBold(True)
+        font.setPixelSize(22)
+        while font.pixelSize() > 14:
+            p.setFont(font)
+            if p.fontMetrics().horizontalAdvance(self._value_text) <= w:
+                break
+            font.setPixelSize(font.pixelSize() - 1)
+        p.setFont(font)
+        p.setPen(QColor(CREAM))
+        p.drawText(QRectF(0, 22, w, 32), Qt.AlignLeft | Qt.AlignVCenter, self._value_text)
         p.setPen(Qt.NoPen)
-        p.drawEllipse(QPointF(cx, cy), 3.2, 3.2)
-
-        # value readout (inside the arc)
-        p.setPen(_CREAM)
-        vf = QFont(primary_family("type"))
-        vf.setPixelSize(15)
-        vf.setBold(True)
-        p.setFont(vf)
-        p.drawText(QRectF(0, cy - r * 0.55, w, 22), Qt.AlignHCenter | Qt.AlignVCenter,
-                   self._value_text)
-
-        # label (+ optional note) under the dial
-        p.setPen(_MUTE)
-        lf = QFont(primary_family("type"))
-        lf.setPixelSize(10)
-        p.setFont(lf)
-        text = self._label + (f"  ·  {self._note}" if self._note else "")
-        p.drawText(QRectF(0, h - 16, w, 14), Qt.AlignHCenter | Qt.AlignVCenter, text)
+        p.setBrush(QColor(BUTTON))
+        p.drawRoundedRect(QRectF(0, h - 8, w, 6), 3, 3)
+        if self._frac > 0:
+            p.setBrush(QColor(TEAL))
+            p.drawRoundedRect(QRectF(0, h - 8, max(6.0, w * self._frac), 6), 3, 3)
         p.end()
 
 
@@ -103,7 +69,7 @@ class DialRow(QFrame):
         self._last_loss = None
         row = QHBoxLayout(self)
         row.setContentsMargins(16, 12, 16, 12)
-        row.setSpacing(10)
+        row.setSpacing(24)
         self.epoch = Gauge("Epoch")
         self.loss = Gauge("Loss")
         self.speed = Gauge("Speed")
@@ -132,8 +98,8 @@ class DialRow(QFrame):
         self.loss.set(f"{loss:.3f}", frac, note=trend)
 
     def set_speed(self, it_s: float, ceiling: float = 4.0):
-        # Fast GPUs (RTX 5090) exceed a fixed 4 it/s and would peg the needle for the
-        # whole run — let the session's observed peak stretch the dial instead.
+        # Fast GPUs (RTX 5090) exceed a fixed 4 it/s and would fill the bar for the
+        # whole run — let the session's observed peak stretch the scale instead.
         self._speed_peak = max(getattr(self, "_speed_peak", 0.0), it_s)
         self.speed.set(f"{it_s:.2f} it/s", min(1.0, it_s / max(ceiling, self._speed_peak)))
 

@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 from core import models
 from ui.forge_modal import ForgeModal
 from ui.run_progress import RunProgress
+from utils.styles import icon
 
 
 class _ClickTile(QFrame):
@@ -28,7 +29,7 @@ class _ClickTile(QFrame):
 
 
 class HomeTab(QWidget):
-    """Home — "The Bench": the one-click cockpit.
+    """Home: the one-click cockpit.
 
     Point at a folder, name it, then the two moves — Caption, then Train — with
     everything else popped out (Ready checklist modal, Save/Load Project).
@@ -36,14 +37,13 @@ class HomeTab(QWidget):
     Home is the single source of truth for the run definition. The heavy
     controls (caption panel, step calculator, train panel) are the *real*
     widgets owned by the Dataset/Train tabs and mounted here by MainWindow, so
-    all engine wiring stays intact — this screen only reframes them in the forge
-    layout.
+    all engine wiring stays intact.
     """
 
     navigate = Signal(int)
     autodetect_requested = Signal()
     recover_requested = Signal()
-    update_check_requested = Signal()  # "⟳ Updates" footer button — MainWindow runs the check
+    update_check_requested = Signal()  # More → Check for updates — MainWindow runs the check
 
     # Quick Run cockpit intents — MainWindow translates these into the real tabs.
     folder_chosen = Signal(str)
@@ -56,7 +56,7 @@ class HomeTab(QWidget):
     # "Train Style + Characters" (False) / "Caption + Train Style + Characters" (True):
     # the main LoRA, then a short LoRA per named character (core/character_runs.py).
     cast_run_requested = Signal(bool)
-    add_to_batch_requested = Signal()  # "➕ Add to Batch" — queue this set for later
+    add_to_batch_requested = Signal()  # "Add to batch" — queue this set for later
     run_caption_requested = Signal()  # pillar "Run Captioning" button
     start_train_requested = Signal()  # pillar "Start Training" button
     stop_train_requested = Signal()   # pillar "Stop" button (enabled while a run is live)
@@ -69,7 +69,7 @@ class HomeTab(QWidget):
     compare_requested = Signal()  # "Compare caption styles…" — MainWindow queues / shows
     free_memory_requested = Signal()  # "Free memory…" — MainWindow names what it would close, asks
     advanced_settings_requested = Signal()  # "Advanced…" — MainWindow opens the settings editor
-    preview_config_requested = Signal()  # 📜 beside Start — inspect the exact TOMLs pre-launch
+    preview_config_requested = Signal()  # More → Preview config files: inspect the exact TOMLs pre-launch
 
     _GLYPH = {"ok": "✓", "idle": "–", "err": "✗"}
     _OBJ = {"ok": "ready_row_ok", "idle": "ready_row_idle", "err": "ready_row_err"}
@@ -137,7 +137,7 @@ class HomeTab(QWidget):
             return False, "Letters, numbers, . _ - only"
         if len(raw) > 64:
             return False, "Too long (max 64)"
-        return True, "Good — safe to forge"
+        return True, "This name works"
 
     # ---- construction ----
     def _build_ui(self):
@@ -154,7 +154,7 @@ class HomeTab(QWidget):
 
         # centred column, capped ~1120px per the mock
         wrap = QHBoxLayout(content)
-        wrap.setContentsMargins(34, 22, 34, 40)
+        wrap.setContentsMargins(24, 18, 24, 24)
         wrap.addStretch()
         col_host = QWidget()
         col_host.setMaximumWidth(1120)
@@ -163,7 +163,7 @@ class HomeTab(QWidget):
 
         root = QVBoxLayout(col_host)
         root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(22)
+        root.setSpacing(16)
 
         # detached readiness labels (surfaced in the Ready modal; kept live for
         # _set_row regardless of whether the modal is open)
@@ -172,54 +172,42 @@ class HomeTab(QWidget):
             row.setObjectName("ready_row_idle")
             self._ready_labels[label] = row
 
-        root.addWidget(self._build_action_row())
         root.addWidget(self._build_set_card())
         root.addWidget(self._build_pillars())
         root.addWidget(self._build_lever())
         root.addWidget(self._build_footer())
         root.addStretch()
 
-    # ---- action row (Save / Load / Ready pill) ----
+    # ---- Save / Load / Setup check, in the header of the set card ----
     def _build_action_row(self) -> QWidget:
         row = QWidget()
         h = QHBoxLayout(row)
         h.setContentsMargins(0, 0, 0, 0)
-        h.setSpacing(12)
+        h.setSpacing(8)
         h.addStretch()
 
-        save = QPushButton("  Save Project")
+        save = QPushButton("Save project")
         save.setObjectName("af_btn_ghost")
         save.setMinimumHeight(36)
         save.setCursor(Qt.PointingHandCursor)
         save.clicked.connect(self._save_project)
         h.addWidget(save)
 
-        load = QPushButton("  Load Project")
+        load = QPushButton("Load project")
         load.setObjectName("af_btn_ghost")
         load.setMinimumHeight(36)
         load.setCursor(Qt.PointingHandCursor)
         load.clicked.connect(self._load_project)
         h.addWidget(load)
 
-        sep = QFrame()
-        sep.setFrameShape(QFrame.VLine)
-        sep.setFixedHeight(22)
-        h.addWidget(sep)
-
-        self._ready_pill = QPushButton("READY · 0 / 6")
-        self._ready_pill.setObjectName("af_pill_ok")
+        self._ready_pill = QPushButton("Setup check")
+        self._ready_pill.setObjectName("af_btn_ghost")
+        self._ready_pill.setToolTip("See which of the needed files and tools are in place")
         self._ready_pill.setMinimumHeight(36)
         self._ready_pill.setCursor(Qt.PointingHandCursor)
         self._ready_pill.clicked.connect(self._open_ready_modal)
         h.addWidget(self._ready_pill)
 
-        info = QPushButton("i")
-        info.setObjectName("af_icon_btn")
-        info.setFixedSize(36, 36)
-        info.setCursor(Qt.PointingHandCursor)
-        info.setToolTip("Ready checklist")
-        info.clicked.connect(self._open_ready_modal)
-        h.addWidget(info)
         return row
 
     # ---- The Set ----
@@ -228,18 +216,16 @@ class HomeTab(QWidget):
         card.setObjectName("af_card")
         c = QVBoxLayout(card)
         c.setContentsMargins(20, 18, 20, 16)
-        c.setSpacing(10)
+        c.setSpacing(8)
 
-        # dataset folder header row
         top = QHBoxLayout()
-        lbl = QLabel("DATASET FOLDER")
-        lbl.setObjectName("af_eyebrow_mute")
-        top.addWidget(lbl)
-        top.addStretch()
+        top.addWidget(self._field_label("Dataset folder"))
         self._folder_status = QLabel("")
-        self._folder_status.setObjectName("af_eyebrow_mute")
-        self._folder_status.setStyleSheet("color:#8fa86b;")
+        self._folder_status.setObjectName("label_good")
+        top.addSpacing(10)
         top.addWidget(self._folder_status)
+        top.addStretch()
+        top.addWidget(self._build_action_row())
         c.addLayout(top)
 
         folder_row = QHBoxLayout()
@@ -251,39 +237,20 @@ class HomeTab(QWidget):
         browse = QPushButton("Browse")
         browse.setObjectName("af_btn_ghost")
         browse.setMinimumHeight(42)
-        browse.setFixedWidth(96)
+        browse.setMinimumWidth(96)
         browse.setCursor(Qt.PointingHandCursor)
         browse.clicked.connect(self._browse_folder)
         folder_row.addWidget(self._folder_edit)
         folder_row.addWidget(browse)
         c.addLayout(folder_row)
 
-        # slim tagline (half-height hero)
-        tagline = QHBoxLayout()
-        tagline.setSpacing(12)
-        big = QLabel("Point it at a folder. Name it. Forge.")
-        big.setObjectName("af_display_gold4")
-        tagline.addWidget(big)
-        mk = QLabel("caption, then train.")
-        mk.setObjectName("af_marker")
-        mk.setStyleSheet("color:#a89c7e;")
-        tagline.addWidget(mk)
-        tagline.addStretch()
-        c.addSpacing(4)
-        c.addLayout(tagline)
-
-        rule = QFrame()
-        rule.setObjectName("af_rule")
-        rule.setFixedHeight(2)
-        c.addWidget(rule)
-
         # name (+ Check) / trigger / prefix
         grid = QGridLayout()
         grid.setHorizontalSpacing(16)
         grid.setVerticalSpacing(8)
-        grid.addWidget(self._field_label("LORA NAME"), 0, 0)
-        grid.addWidget(self._field_label("TRIGGER WORD (OPTIONAL)"), 0, 1)
-        grid.addWidget(self._field_label("QUALITY PREFIX (OPTIONAL)"), 0, 2)
+        grid.addWidget(self._field_label("LoRA name"), 0, 0)
+        grid.addWidget(self._field_label("Trigger word (optional)"), 0, 1)
+        grid.addWidget(self._field_label("Quality prefix (optional)"), 0, 2)
 
         name_row = QWidget()
         name_row.setObjectName("af_transparent")
@@ -294,7 +261,7 @@ class HomeTab(QWidget):
         self._name_edit.setMinimumHeight(42)
         self._name_edit.setPlaceholderText("Set when you choose a folder")
         self._name_edit.textEdited.connect(self._on_name_edited)
-        check = QPushButton("  Check")
+        check = QPushButton("Check")
         check.setObjectName("af_btn_ghost")
         check.setMinimumHeight(42)
         check.setCursor(Qt.PointingHandCursor)
@@ -316,8 +283,8 @@ class HomeTab(QWidget):
         grid.addWidget(self._prefix_edit, 1, 2)
 
         # model + caption style: which base model the LoRA is for, and how it is captioned
-        grid.addWidget(self._field_label("MODEL"), 2, 0)
-        grid.addWidget(self._field_label("CAPTION STYLE"), 2, 1)
+        grid.addWidget(self._field_label("Model"), 2, 0)
+        grid.addWidget(self._field_label("Caption style"), 2, 1)
         self._syncing = False
         self._model_combo = QComboBox()
         self._model_combo.setMinimumHeight(42)
@@ -354,22 +321,19 @@ class HomeTab(QWidget):
         # restrictive once presets became user-extensible; a bare combo flipped values
         # on stray scrolls in an earlier iteration). The picker modal lists presets and
         # applies nothing until its explicit Select button. Target steps are set from the
-        # Train pillar's TARGET STEPS tile; Advanced settings live inside Train Options.
-        c.addSpacing(6)
-        sub_row = QHBoxLayout()
-        sub_row.setSpacing(10)
-        sub_lbl = QLabel("PRESET")
-        sub_lbl.setObjectName("af_eyebrow_mute")
-        sub_row.addWidget(sub_lbl)
-        self._preset_btn = QPushButton("👤  Person  ▾")
+        # Train pillar's Target steps tile; Advanced settings live inside Train Options.
+        grid.addWidget(self._field_label("Training preset"), 2, 2)
+        self._preset_btn = QPushButton("Person")
+        self._preset_btn.setIcon(icon("chevron"))
+        self._preset_btn.setLayoutDirection(Qt.RightToLeft)  # arrow after the name
         self._preset_btn.setObjectName("af_btn_ghost")
-        self._preset_btn.setMinimumHeight(36)
+        self._preset_btn.setMinimumHeight(42)
         self._preset_btn.setCursor(Qt.PointingHandCursor)
         self._preset_btn.setToolTip(
             "Training preset — subject, optimizer, network size & steps in one pick.\n"
             "Add your own in Setup → Training Presets.")
         self._preset_btn.clicked.connect(self.preset_pick_requested.emit)
-        sub_row.addWidget(self._preset_btn)
+        grid.addWidget(self._preset_btn, 3, 2)
         self._advanced_btn = QPushButton("Advanced settings…")
         self._advanced_btn.setObjectName("af_btn_ghost")
         self._advanced_btn.setMinimumHeight(36)
@@ -381,12 +345,10 @@ class HomeTab(QWidget):
         self._advanced_label = QLabel("")
         self._advanced_label.setObjectName("af_eyebrow_mute")
         self._advanced_label.setVisible(False)
-        sub_row.addWidget(self._advanced_label)
-        sub_row.addStretch()
-        c.addLayout(sub_row)
+        c.addWidget(self._advanced_label)
 
         # Style @anchor (only meaningful for Style runs)
-        self._anchor_label = self._field_label("STYLE @ANCHOR (OPTIONAL)")
+        self._anchor_label = self._field_label("Style @anchor (optional)")
         c.addWidget(self._anchor_label)
         self._anchor_edit = QLineEdit()
         self._anchor_edit.setMinimumHeight(38)
@@ -402,22 +364,20 @@ class HomeTab(QWidget):
         host = QWidget()
         g = QGridLayout(host)
         g.setContentsMargins(0, 0, 0, 0)
-        g.setHorizontalSpacing(0)
+        g.setHorizontalSpacing(16)
 
         # CAPTION pillar
         cap = QFrame()
         cap.setObjectName("af_card")
         cl = QVBoxLayout(cap)
-        cl.setContentsMargins(22, 0, 22, 22)
+        cl.setContentsMargins(20, 14, 20, 20)
         cl.setSpacing(0)
-        cl.addWidget(self._pillar_accent())
-        cl.addSpacing(16)
         cl.addWidget(self._pillar_head("Caption",
                                        action_label="Options",
                                        on_action=self._open_caption_modal))
         # (Train pillar's action is also "Options" now — "Presets" is reserved for
         # the intent presets picker on the Set card.)
-        marker = QLabel("Tag, describe & combine — training-ready text for every image.")
+        marker = QLabel("Write the training text for every image.")
         marker.setObjectName("af_marker")
         marker.setWordWrap(True)
         cl.addWidget(marker)
@@ -431,13 +391,12 @@ class HomeTab(QWidget):
         # alongside, like Train's, and lights up only while captioning is live.
         run_stop = QHBoxLayout()
         run_stop.setSpacing(8)
-        self._run_caption_btn = QPushButton("📝  Run Captioning")
-        self._run_caption_btn.setObjectName("btn_start")
+        self._run_caption_btn = QPushButton("Run captioning")
         self._run_caption_btn.setMinimumHeight(48)
         self._run_caption_btn.setCursor(Qt.PointingHandCursor)
         self._run_caption_btn.clicked.connect(self.run_caption_requested.emit)
         run_stop.addWidget(self._run_caption_btn, 1)
-        self._stop_caption_btn = QPushButton("■  Stop")
+        self._stop_caption_btn = QPushButton("Stop")
         self._stop_caption_btn.setObjectName("btn_stop")
         self._stop_caption_btn.setMinimumHeight(48)
         self._stop_caption_btn.setCursor(Qt.PointingHandCursor)
@@ -449,38 +408,16 @@ class HomeTab(QWidget):
         cl.addLayout(run_stop)
         g.addWidget(cap, 0, 0)
 
-        # connector
-        conn = QWidget()
-        conn.setFixedWidth(54)
-        cc = QVBoxLayout(conn)
-        cc.setContentsMargins(0, 0, 0, 0)
-        cc.addStretch()
-        ingot = QLabel("→")
-        ingot.setAlignment(Qt.AlignCenter)
-        ingot.setFixedSize(38, 38)
-        ingot.setStyleSheet(
-            "background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #f6c453, stop:1 #b8860b);"
-            "color:#1a1206; border-radius:19px; font-size:19px;")
-        cc.addWidget(ingot, 0, Qt.AlignHCenter)
-        then = QLabel("then")
-        then.setObjectName("af_marker_gold")
-        then.setAlignment(Qt.AlignCenter)
-        cc.addWidget(then)
-        cc.addStretch()
-        g.addWidget(conn, 0, 1)
-
         # TRAIN pillar
         tr = QFrame()
         tr.setObjectName("af_card")
         tl = QVBoxLayout(tr)
-        tl.setContentsMargins(22, 0, 22, 22)
+        tl.setContentsMargins(20, 14, 20, 20)
         tl.setSpacing(0)
-        tl.addWidget(self._pillar_accent())
-        tl.addSpacing(16)
         tl.addWidget(self._pillar_head("Train",
                                        action_label="Options",
                                        on_action=self._open_train_modal))
-        marker2 = QLabel("Tuned for each model, already dialed in. Just pull the lever.")
+        marker2 = QLabel("The settings are already tuned for the model you picked.")
         marker2.setObjectName("af_marker")
         marker2.setWordWrap(True)
         tl.addWidget(marker2)
@@ -503,13 +440,12 @@ class HomeTab(QWidget):
         # redesign) and lights up only while a run is live.
         start_stop = QHBoxLayout()
         start_stop.setSpacing(8)
-        self._start_train_btn = QPushButton("🚀  Start Training")
-        self._start_train_btn.setObjectName("btn_start")
+        self._start_train_btn = QPushButton("Start training")
         self._start_train_btn.setMinimumHeight(48)
         self._start_train_btn.setCursor(Qt.PointingHandCursor)
         self._start_train_btn.clicked.connect(self._on_start_clicked)
         start_stop.addWidget(self._start_train_btn, 1)
-        self._pause_train_btn = QPushButton("⏸  Pause")
+        self._pause_train_btn = QPushButton("Pause")
         self._pause_train_btn.setObjectName("af_btn_ghost")
         self._pause_train_btn.setMinimumHeight(48)
         self._pause_train_btn.setCursor(Qt.PointingHandCursor)
@@ -518,7 +454,7 @@ class HomeTab(QWidget):
             "Pause the run in place — it keeps its GPU memory and picks up on the same step")
         self._pause_train_btn.clicked.connect(self.pause_train_requested.emit)
         start_stop.addWidget(self._pause_train_btn)
-        self._stop_train_btn = QPushButton("■  Stop")
+        self._stop_train_btn = QPushButton("Stop")
         self._stop_train_btn.setObjectName("btn_stop")
         self._stop_train_btn.setMinimumHeight(48)
         self._stop_train_btn.setCursor(Qt.PointingHandCursor)
@@ -529,21 +465,13 @@ class HomeTab(QWidget):
         tl.addLayout(start_stop)
         tl.addSpacing(8)
         tl.addLayout(self._cast_train_row())
-        g.addWidget(tr, 0, 2)
+        g.addWidget(tr, 0, 1)
 
         g.setColumnStretch(0, 1)
-        g.setColumnStretch(2, 1)
+        g.setColumnStretch(1, 1)
         return host
 
-    def _pillar_accent(self) -> QFrame:
-        acc = QFrame()
-        acc.setObjectName("af_pillar_accent")
-        acc.setFixedHeight(2)
-        return acc
-
     def _pillar_head(self, title: str, action_label=None, on_action=None) -> QWidget:
-        # No "STEP 0x" eyebrow — the gold "then →" connector carries the ordering;
-        # the title itself fills the head at display size.
         head = QWidget()
         head.setObjectName("af_transparent")  # don't band the card with the page bg
         h = QHBoxLayout(head)
@@ -553,17 +481,16 @@ class HomeTab(QWidget):
         h.addWidget(t)
         h.addStretch()
         if action_label and on_action is not None:
-            btn = QPushButton("⚙  " + action_label)
+            btn = QPushButton(action_label)
             btn.setObjectName("af_btn_ghost")
             btn.setMinimumHeight(32)
             btn.setCursor(Qt.PointingHandCursor)
-            btn.setToolTip(f"{action_label} — the full options open in a modal")
             btn.clicked.connect(on_action)
             h.addWidget(btn, 0, Qt.AlignTop)
         return head
 
     # Caption pillar stages, in run order. Each maps to the sidecar its engine writes.
-    _STAGE_DEFS = [("tag", "AUTO-TAG"), ("describe", "DESCRIBE"), ("combine", "COMBINE")]
+    _STAGE_DEFS = [("tag", "Tag"), ("describe", "Describe"), ("combine", "Combine")]
     # parse_progress phases → stage chip. Refine reworks the natural-language draft,
     # so its ticks show on DESCRIBE.
     _PHASE_TO_STAGE = {"Tag": "tag", "Describe": "describe", "Refine": "describe"}
@@ -592,7 +519,7 @@ class HomeTab(QWidget):
             row.addWidget(chip, 1)
             if i < len(self._STAGE_DEFS) - 1:
                 arr = QLabel("→")
-                arr.setStyleSheet("color:#8a5a12;")
+                arr.setObjectName("label_field")
                 row.addWidget(arr)
         return row
 
@@ -608,7 +535,7 @@ class HomeTab(QWidget):
         self._describe_model_line.setObjectName("af_eyebrow_mute")
         self._describe_model_line.setWordWrap(True)
         row.addWidget(self._describe_model_line, 1)
-        btn = QPushButton("Change in Setup →")
+        btn = QPushButton("Change in Setup")
         btn.setObjectName("af_btn_ghost")
         btn.setCursor(Qt.PointingHandCursor)
         btn.setToolTip("The describe model is a machine-level setting — it lives on Setup.")
@@ -670,9 +597,9 @@ class HomeTab(QWidget):
         # Each tile opens the modal that edits its value — a readout you can't click
         # was the #1 "how do I change the steps?" stumble (user feedback).
         tile_defs = [
-            ("steps", "TARGET STEPS", "—",
+            ("steps", "Target steps", "—",
              "Click to set the target steps (Step Calculator)", self._open_stepcalc_modal),
-            ("optimizer", "OPTIMIZER", "Prodigy",
+            ("optimizer", "Optimizer", "Prodigy",
              "Click to change the optimizer & network (Train Options)", self._open_train_modal),
         ]
         for key, cap_text, val, tip, on_click in tile_defs:
@@ -711,20 +638,18 @@ class HomeTab(QWidget):
         h.setSpacing(20)
         col = QVBoxLayout()
         col.setSpacing(4)
-        eb = QLabel("UNATTENDED PIPELINE")
-        eb.setObjectName("af_eyebrow_flame")
-        eb.setStyleSheet("color:#f4d160; letter-spacing:3px;")
-        col.addWidget(eb)
-        mk = QLabel("Caption, then train. Walk away.")
-        mk.setObjectName("af_marker")
-        mk.setStyleSheet("color:#e9e0cc; font-size:18px;")
-        col.addWidget(mk)
+        head = QLabel("Do both and walk away")
+        head.setObjectName("label_heading")
+        col.addWidget(head)
+        sub = QLabel("Captions the set, then trains it.")
+        sub.setObjectName("af_marker")
+        col.addWidget(sub)
         h.addLayout(col)
         h.addStretch()
 
-        self._add_batch_btn = QPushButton("➕  Add to Batch")
+        self._add_batch_btn = QPushButton("Add to batch")
         self._add_batch_btn.setObjectName("af_btn_ghost")
-        self._add_batch_btn.setMinimumHeight(52)
+        self._add_batch_btn.setMinimumHeight(44)
         self._add_batch_btn.setCursor(Qt.PointingHandCursor)
         self._add_batch_btn.setToolTip(
             "Queue this set — caption and train — to run later on the Batch screen")
@@ -732,9 +657,9 @@ class HomeTab(QWidget):
         h.addWidget(self._add_batch_btn)
         h.addWidget(self._build_more_button())
 
-        forge = QPushButton("⚒  Caption + Train")
-        forge.setObjectName("af_btn_forge")
-        forge.setMinimumHeight(52)
+        forge = QPushButton("Caption + Train")
+        forge.setObjectName("btn_start")
+        forge.setMinimumHeight(44)
         forge.setMinimumWidth(200)
         forge.setCursor(Qt.PointingHandCursor)
         forge.setToolTip("Caption the set (if it isn't yet), then train it — each "
@@ -747,7 +672,7 @@ class HomeTab(QWidget):
         """The occasional tools, in one menu instead of a row of buttons."""
         more = QPushButton("More")  # Qt draws the menu arrow
         more.setObjectName("af_btn_ghost")
-        more.setMinimumHeight(52)
+        more.setMinimumHeight(44)
         more.setCursor(Qt.PointingHandCursor)
         menu = QMenu(more)
         menu.setToolTipsVisible(True)
@@ -760,7 +685,7 @@ class HomeTab(QWidget):
             return a
 
         self._recover_action = action(
-            "♻  Recover last run", "Resume the run that was interrupted",
+            "Recover last run", "Resume the run that was interrupted",
             self.recover_requested.emit)
         self._recover_action.setVisible(False)
         self._compare_action = action(
@@ -768,13 +693,13 @@ class HomeTab(QWidget):
             "Queue two runs of this set that differ only in caption style, then see "
             "their previews side by side", self.compare_requested.emit)
         self._config_action = action(
-            "📜  Preview config files", "Preview the exact config files this run will use",
+            "Preview config files", "Preview the exact config files this run will use",
             self.preview_config_requested.emit)
         self._free_memory_action = action(
             "Free memory…", "Close the biggest other programs so the run has system "
             "memory. Lists them and asks first.", self.free_memory_requested.emit)
         menu.addSeparator()
-        action("⟳  Check for updates", "Check GitHub for a newer LoRA Forge and update in place",
+        action("Check for updates", "Check GitHub for a newer LoRA Forge and update in place",
                self.update_check_requested.emit)
         action("Auto-detect models", "Find the model files in your Forge models folder",
                self.autodetect_requested.emit)
@@ -792,11 +717,12 @@ class HomeTab(QWidget):
             "After the main LoRA, train a short LoRA for each named character from "
             "their solo images, to load beside it and lock the character in")
         row.addWidget(self._cast_check, 1)
-        row.addWidget(self._field_label("Steps per character"))
+        row.addWidget(self._field_label("Steps each"))
         self._character_steps = QSpinBox()
         self._character_steps.setRange(50, 10000)
         self._character_steps.setSingleStep(50)
-        self._character_steps.setMinimumHeight(40)
+        self._character_steps.setMinimumHeight(36)
+        self._character_steps.setFixedWidth(96)
         self._character_steps.setValue(AppSettings().get("character_lora_steps"))
         self._character_steps.valueChanged.connect(
             lambda v: AppSettings().set("character_lora_steps", int(v)))
@@ -864,9 +790,10 @@ class HomeTab(QWidget):
 
     def _validate_name(self):
         ok, msg = self.validate_lora_name(self._name_edit.text())
-        self._name_msg.setText(("✓  " if ok else "⚠  ") + msg)
-        self._name_msg.setStyleSheet(
-            "color:#8fa86b;" if ok else "color:#ff9a5c;")
+        self._name_msg.setText(msg)
+        self._name_msg.setObjectName("label_good" if ok else "label_bad")
+        self._name_msg.style().unpolish(self._name_msg)
+        self._name_msg.style().polish(self._name_msg)
         self._name_msg.setVisible(True)
 
     # ---- Save / Load Project ----
@@ -928,8 +855,8 @@ class HomeTab(QWidget):
         rows = self._readiness_rows(self._last_ctx or {})
         ok = sum(1 for k, s in rows if k in self._READY_CORE and s == "ok")
         modal = ForgeModal(
-            self.window(), title="Ready to Forge",
-            subtitle="What's lit, and what's still cold.", max_width=440)
+            self.window(), title="Setup check",
+            subtitle="What training needs, and what is in place.", max_width=440)
         for label, state in rows:
             r = QLabel(f"{self._GLYPH.get(state, '–')}   {label}")
             r.setObjectName(self._OBJ.get(state, "ready_row_idle"))
@@ -941,14 +868,14 @@ class HomeTab(QWidget):
         note.setObjectName("af_eyebrow_mute")
         note.setContentsMargins(0, 12, 0, 0)
         modal.body.addWidget(note)
-        done = modal.add_footer_button("Close", primary=True)
+        done = modal.add_footer_button("Close")
         done.clicked.connect(modal.close_modal)
         modal.open()
 
     def _update_ready_pill(self, ctx):
         rows = dict(self._readiness_rows(ctx))
         ok = sum(1 for k in self._READY_CORE if rows.get(k) == "ok")
-        self._ready_pill.setText(f"READY · {ok} / {len(self._READY_CORE)}")
+        self._ready_pill.setText(f"Setup check: {ok} of {len(self._READY_CORE)}")
 
     # ---- cockpit slots ----
     def _browse_folder(self):
@@ -1015,12 +942,12 @@ class HomeTab(QWidget):
         if panel is None:
             return
         modal = ForgeModal(
-            self.window(), title="Captioning", eyebrow="Step 01 · Options",
+            self.window(), title="Captioning",
             subtitle="Run the passes, or fire an individual step.", max_width=560)
         panel.setVisible(True)
         modal.body.addWidget(panel)
         modal.closed.connect(lambda p=panel: self._restash(p))
-        modal.add_footer_button("Close", primary=True).clicked.connect(modal.close_modal)
+        modal.add_footer_button("Close").clicked.connect(modal.close_modal)
         modal.open()
 
     def open_train_presets(self):
@@ -1032,7 +959,7 @@ class HomeTab(QWidget):
         if panel is None:
             return
         modal = ForgeModal(
-            self.window(), title="Train Options", eyebrow="Step 02 · Options",
+            self.window(), title="Train Options",
             subtitle="Sample previews, optimizer & network, run options — all here.",
             max_width=960)
         self._advanced_btn.setVisible(True)
@@ -1046,7 +973,7 @@ class HomeTab(QWidget):
         # Home's steps/optimizer/dim·alpha readouts otherwise refresh only on tab
         # switch — closing the editor is the moment they must be current.
         modal.closed.connect(self.presets_closed.emit)
-        modal.add_footer_button("Close", primary=True).clicked.connect(modal.close_modal)
+        modal.add_footer_button("Close").clicked.connect(modal.close_modal)
         modal.open()
 
     def mount_step_calculator(self, widget):
@@ -1061,16 +988,14 @@ class HomeTab(QWidget):
             return
         panel.setVisible(True)
         modal = ForgeModal(
-            self.window(), title="Step Calculator", eyebrow="Fine Tuning",
+            self.window(), title="Step Calculator",
             subtitle="Target steps and the exposure cap — tuned to the subject type.",
             max_width=520)
         modal.body.addWidget(panel)
         modal.closed.connect(lambda p=panel: self._restash(p))
         modal.closed.connect(self.presets_closed.emit)
-        modal.add_footer_button("Done", primary=True).clicked.connect(modal.close_modal)
+        modal.add_footer_button("Done").clicked.connect(modal.close_modal)
         modal.open()
-
-    _TYPE_ICON = {"character": "👤", "concept": "📦", "style": "🎨"}
 
     def _emit_unless_syncing(self, signal, combo):
         if not self._syncing:
@@ -1090,10 +1015,9 @@ class HomeTab(QWidget):
     def set_caption_style(self, style: str):
         self._select_quietly(self._style_combo, style)
 
-    def set_preset_label(self, name: str, subject_type: str = ""):
+    def set_preset_label(self, name: str):
         """Reflect the active training preset on the PRESET button (display only)."""
-        icon = self._TYPE_ICON.get((subject_type or "").lower(), "👤")
-        self._preset_btn.setText(f"{icon}  {name}  ▾")
+        self._preset_btn.setText(name)
 
     def set_style_anchor_visible(self, visible: bool):
         """Show the Style @anchor field only for Style runs (driven by Train's subject type)."""
@@ -1120,7 +1044,7 @@ class HomeTab(QWidget):
 
     def set_training_paused(self, paused: bool):
         """Flip the Pause button between Pause and Resume."""
-        self._pause_train_btn.setText("▶  Resume" if paused else "⏸  Pause")
+        self._pause_train_btn.setText("Resume" if paused else "Pause")
 
     def set_captioning_active(self, active: bool):
         """Mirror the caption run state onto the Caption pillar's Run/Stop pair."""
@@ -1156,7 +1080,7 @@ class HomeTab(QWidget):
         self._folder_edit.setText(folder)
 
         count = context.get("image_count", 0) or 0
-        self._folder_status.setText(f"✓ {count} images" if (folder and count) else "")
+        self._folder_status.setText(f"{count} images" if (folder and count) else "")
 
         self._name_edit.blockSignals(True)
         self._name_edit.setText(context.get("lora_name", "") or "")
@@ -1173,7 +1097,7 @@ class HomeTab(QWidget):
         # Active preset + subject type drive the PRESET button and @anchor visibility.
         key = (context.get("subject_type") or "character").lower()
         if context.get("preset_name"):
-            self.set_preset_label(context["preset_name"], key)
+            self.set_preset_label(context["preset_name"])
         self._set_anchor_visible(key == "style")
 
         self._anchor_edit.blockSignals(True)

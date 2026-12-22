@@ -10,10 +10,11 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
 
 from core import forge_api
 from core.moss_layout import canvas_size
+from utils.styles import INK, PEACH
 
 UNKNOWN = "Unknown"
 _VIEW_SIDE = 560      # the picture's longer side on screen, in pixels
-_BOX = QColor(232, 168, 56)
+_BOX = QColor(PEACH)
 
 
 def _marked(image_path: str, found: list) -> QPixmap:
@@ -38,7 +39,7 @@ def _marked(image_path: str, found: list) -> QPixmap:
         painter.drawRect(int(x1 * sx), int(y1 * sy), int((x2 - x1) * sx), int((y2 - y1) * sy))
         tag = str(f["n"])
         painter.fillRect(int(x1 * sx), int(y1 * sy), 24, 22, _BOX)
-        painter.setPen(QColor(20, 14, 8))
+        painter.setPen(QColor(INK))
         painter.drawText(int(x1 * sx), int(y1 * sy), 24, 22, Qt.AlignCenter, tag)
     painter.end()
     return view

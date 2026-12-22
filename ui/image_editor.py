@@ -91,7 +91,7 @@ class ImageEditorDialog(QDialog):
 
         # ---- right: caption + cast ----
         right = QVBoxLayout()
-        cap_title = QLabel("CAPTION")
+        cap_title = QLabel("Caption")
         cap_title.setObjectName("label_section")
         right.addWidget(cap_title)
 
@@ -103,10 +103,7 @@ class ImageEditorDialog(QDialog):
         # Soft conflict warning (e.g. "black hair" + "brown hair" in one caption).
         self._lint_label = QLabel("")
         self._lint_label.setWordWrap(True)
-        self._lint_label.setStyleSheet(
-            "color: #e0a93c; font-size: 11px; padding: 2px 4px; "
-            "background-color: #241a0a; border: 1px solid #6e5320; border-radius: 4px;"
-        )
+        self._lint_label.setObjectName("label_note")
         self._lint_label.setVisible(False)
         right.addWidget(self._lint_label)
 
@@ -129,7 +126,7 @@ class ImageEditorDialog(QDialog):
         right.addWidget(self._nl_box)
 
         recombine_row = QHBoxLayout()
-        self._recombine_btn = QPushButton("⟲ Rebuild caption from sidecars")
+        self._recombine_btn = QPushButton("Rebuild caption from sidecars")
         self._recombine_btn.setToolTip(
             "Re-run Combine for this image only: merge .nl + .tags (with trigger, "
             "prefix and tag cleanup) into the training .txt above."

@@ -26,7 +26,6 @@ import test_sample_prompts as m10
 import test_sets as m11
 import test_gpu_check as m12
 import test_train_tab_sets as m13
-import test_gen_assets as m14
 import test_styles as m15
 import test_home_tab as m16
 import test_main_window_shell as m17
@@ -106,7 +105,7 @@ def run_module(mod):
 
 if __name__ == "__main__":
     total_p = total_f = 0
-    for mod in (m1, m2, m3, m4, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m20, m21, m23, m24, m25, m26, m27, m28, m29, m30, m31, m32, m33, m34, m35, m36, m37, m38, m39, m40, m41, m42, m43, m44, m45):
+    for mod in (m1, m2, m3, m4, m6, m7, m8, m9, m10, m11, m12, m13, m15, m16, m17, m18, m20, m21, m23, m24, m25, m26, m27, m28, m29, m30, m31, m32, m33, m34, m35, m36, m37, m38, m39, m40, m41, m42, m43, m44, m45):
         print(f"== {mod.__name__} ==")
         p, f = run_module(mod)
         total_p += p

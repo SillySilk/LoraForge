@@ -32,14 +32,14 @@ class NameValidateView(QDialog):
     def _build_ui(self):
         root = QVBoxLayout(self)
         self._header = QLabel("")
-        self._header.setStyleSheet("color:#d4af37; font-size:14px; font-weight:700;")
+        self._header.setObjectName("label_heading")
         root.addWidget(self._header)
         howto = QLabel(
             "Files must be named  NAME_SERIAL_CATEGORY  (e.g. Homer-Marge_004_Character.png; "
             "multiple subjects joined by '-'). Pick the category and hit Auto-format to fix "
             "everything, then Done. Training files are disposable, so renaming is safe.")
         howto.setWordWrap(True)
-        howto.setStyleSheet("color:#9a9aa2; font-size:12px;")
+        howto.setObjectName("label_field")
         root.addWidget(howto)
 
         cat_row = QHBoxLayout()
@@ -47,7 +47,7 @@ class NameValidateView(QDialog):
         self._cat_combo = QComboBox()
         self._cat_combo.addItems(list(naming.CATEGORIES))
         cat_row.addWidget(self._cat_combo)
-        self._auto_btn = QPushButton("⚙  Auto-format all")
+        self._auto_btn = QPushButton("Auto-format all")
         self._auto_btn.setObjectName("btn_primary")
         self._auto_btn.clicked.connect(self._auto_format)
         cat_row.addWidget(self._auto_btn)
@@ -64,8 +64,8 @@ class NameValidateView(QDialog):
 
         foot = QHBoxLayout()
         foot.addStretch()
-        done = QPushButton("✓ Done")
-        done.setObjectName("btn_primary")
+        done = QPushButton("Done")
+        done.setObjectName("btn_start")
         done.clicked.connect(self._done)
         foot.addWidget(done)
         root.addLayout(foot)
@@ -95,14 +95,14 @@ class NameValidateView(QDialog):
         for name in res["valid"]:
             row = QHBoxLayout()
             ok = QLabel(f"✓  {name}")
-            ok.setStyleSheet("color:#7ed957;")
+            ok.setObjectName("label_field")
             row.addWidget(ok)
             row.addStretch()
             self._add_row(row)
         for d in res["invalid"]:
             row = QHBoxLayout()
             bad = QLabel(f"✗  {d['name']}   ({d['reason']})")
-            bad.setStyleSheet("color:#d9534f;")
+            bad.setObjectName("label_bad")
             row.addWidget(bad)
             row.addStretch()
             box = QLineEdit(d["name"])

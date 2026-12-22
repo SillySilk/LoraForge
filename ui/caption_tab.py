@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QFileDialog,
-    QHBoxLayout,
+    QGridLayout, QHBoxLayout,
     QLabel,
     QLineEdit,
     QMenu,
@@ -124,11 +124,9 @@ class DropZone(QLabel):
         super().__init__(parent)
         self.setAcceptDrops(True)
         self.setAlignment(Qt.AlignCenter)
-        self.setMinimumSize(360, 360)
-        self.setObjectName("af_card")
+        self.setMinimumSize(300, 300)
+        self.setObjectName("drop_area")
         self.setFocusPolicy(Qt.ClickFocus)   # click it, then Ctrl+V pastes
-        self.setStyleSheet("QLabel { border: 2px dashed #5a4a26; border-radius: 8px; "
-                           "color: #8a8a93; } QLabel:focus { border-color: #d4af37; }")
         self.setText("Drop an image here,\nclick and paste (Ctrl+V),\nor use Browse…")
         self._pm = QPixmap()
 
@@ -279,9 +277,6 @@ class CaptionTab(QWidget):
         layout.addLayout(left, 1)
 
         right = QVBoxLayout()
-        title = QLabel("Caption one image")
-        title.setObjectName("af_display_gold")
-        right.addWidget(title)
         note = QLabel("Uses the tagger and describe model chosen in Setup. "
                       "Nothing is written next to the image until you press Save.")
         note.setObjectName("af_eyebrow_mute")
@@ -309,9 +304,13 @@ class CaptionTab(QWidget):
         right.addLayout(opts)
 
         self._omit_row = QWidget()
-        omit_layout = QHBoxLayout(self._omit_row)
-        omit_layout.setContentsMargins(0, 0, 0, 0)
-        omit_layout.addWidget(QLabel("Leave out"))
+        layout_opts = QVBoxLayout(self._omit_row)
+        layout_opts.setContentsMargins(0, 0, 0, 0)
+        omit_layout = QGridLayout()
+        find_layout = QHBoxLayout()
+        layout_opts.addLayout(omit_layout)
+        layout_opts.addLayout(find_layout)
+        omit_layout.addWidget(QLabel("Leave out"), 0, 0)
         self._omit_boxes = {}
         for key, label in _OMIT_LABELS:
             box = QCheckBox(label)
@@ -320,8 +319,10 @@ class CaptionTab(QWidget):
                                 "skin, eyes, face, build and age; boxes read Character 1, "
                                 "Character 2… (left to right) for a preset's initials")
             self._omit_boxes[key] = box
-            omit_layout.addWidget(box)
-        omit_layout.addStretch()
+            n = len(self._omit_boxes) - 1
+            omit_layout.addWidget(box, n // 3, 1 + n % 3)
+        omit_layout.setColumnStretch(4, 1)
+        omit_layout.setHorizontalSpacing(16)
         self._think_find = QCheckBox("Think while finding boxes")
         self._think_find.setToolTip("The model first notes every character and piece of text, "
                                     "then places the boxes. Helps on busy pictures; a little slower.")
@@ -329,9 +330,7 @@ class CaptionTab(QWidget):
             _KEY_THINK, False, type=bool))
         self._think_find.toggled.connect(
             lambda on: QSettings(SETTINGS_ORG, SETTINGS_APP).setValue(_KEY_THINK, on))
-        omit_layout.addWidget(self._think_find)
-        omit_layout.addSpacing(12)
-        omit_layout.addWidget(QLabel("Canvas"))
+        find_layout.addWidget(QLabel("Canvas"))
         self._canvas = QComboBox()
         for label, key in _CANVAS_CHOICES:
             self._canvas.addItem(label, key)
@@ -343,14 +342,17 @@ class CaptionTab(QWidget):
         self._canvas.currentIndexChanged.connect(
             lambda: QSettings(SETTINGS_ORG, SETTINGS_APP).setValue(
                 _KEY_CANVAS, self._canvas.currentData()))
-        omit_layout.addWidget(self._canvas)
+        find_layout.addWidget(self._canvas)
+        find_layout.addSpacing(12)
+        find_layout.addWidget(self._think_find)
+        find_layout.addStretch()
         right.addWidget(self._omit_row)
 
         run_row = QHBoxLayout()
-        self._run_btn = QPushButton("▶  Caption")
+        self._run_btn = QPushButton("Caption")
         self._run_btn.setObjectName("btn_start")
         self._run_btn.clicked.connect(self._start)
-        self._stop_btn = QPushButton("■  Stop")
+        self._stop_btn = QPushButton("Stop")
         self._stop_btn.setObjectName("btn_stop")
         self._stop_btn.clicked.connect(self._stop)
         self._recheck_btn = QPushButton("Recheck text")
@@ -393,18 +395,19 @@ class CaptionTab(QWidget):
         self._keep_characters = self._keep_box(
             "Keep characters", _KEY_KEEP_CHARACTERS,
             "Sending leaves the characters already loaded in MOSS Layout, and their boxes, in place")
-        out_row.addWidget(self._keep_lora)
-        out_row.addWidget(self._keep_characters)
         out_row.addStretch()
         right.addLayout(out_row)
+        keep_row = QHBoxLayout()
+        keep_row.setSpacing(16)
+        keep_row.addWidget(self._keep_lora)
+        keep_row.addWidget(self._keep_characters)
+        keep_row.addStretch()
+        right.addLayout(keep_row)
 
         self._log = QTextEdit()
         self._log.setReadOnly(True)
         self._log.setObjectName("log_output")
         self._log.setFixedHeight(120)
-        self._log.setStyleSheet("font-family: Consolas, monospace; font-size: 12px; "
-                                "background-color: #0c0b0a; color: #c6c6ce; "
-                                "border: 1px solid #2a2a1e; border-radius: 5px;")
         right.addWidget(self._log)
         layout.addLayout(right, 1)
         self._sync_style_ui()

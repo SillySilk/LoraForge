@@ -14,7 +14,7 @@
 **Point it at a folder of images, name your character, hit Train.**
 No subscriptions, no queues, no uploading your dataset to someone else's server.
 
-[**🧩 Companion: Animus Sorter**](https://github.com/SillySilk/AnimusSorter)
+[**🧩 Companion: Image Sort Forge**](https://github.com/SillySilk/image-sort-forge)
 
 </div>
 
@@ -50,9 +50,9 @@ A true **one-click pipeline** — **Auto-Tag → Describe → Combine → Train*
 <img src="https://raw.githubusercontent.com/SillySilk/LoraForge/civitai-assets/caption.png" alt="Caption tab" width="49%">
 </div>
 
-## 🧩 Pairs with Animus Sorter
+## 🧩 Pairs with Image Sort Forge
 
-Start clean: **[Animus Sorter](https://github.com/SillySilk/AnimusSorter)** sorts a pile of scraped images into subject bins and renames them `NAME_SERIAL_CATEGORY` — the exact convention LoRA Forge reads to pre-fill **Name Cast** automatically. Sort and name once; LoRA Forge carries it the rest of the way.
+Start clean: **[Image Sort Forge](https://github.com/SillySilk/image-sort-forge)** sorts a pile of scraped images into subject bins and renames them `NAME_SERIAL_CATEGORY` — the exact convention LoRA Forge reads to pre-fill **Name Cast** automatically. Sort and name once; LoRA Forge carries it the rest of the way.
 
 ## ⚡ Quick start
 

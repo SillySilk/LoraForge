@@ -179,7 +179,7 @@ def test_omit_characters_keeps_clothing_drops_physical_features():
     chars = [i for i in d["items"] if i["label"] == "character"]
     assert [i["caption"].split(":")[0] for i in chars] == ["Character 1", "Character 2"]
     assert chars[0]["bbox"][0] < chars[1]["bbox"][0]
-    assert all(i["caption"].endswith("A close look at this part of the picture.") for i in chars)
+    assert all("A close look at this part of the picture. " in i["caption"] for i in chars)
     char_prompts = [p for p in _box_prompts(ask) if p.startswith("This is a close crop of one character")]
     assert len(char_prompts) == 2
     assert '"Character 1"' in char_prompts[0] and '"Character 2"' in char_prompts[1]
@@ -706,3 +706,50 @@ def test_text_field_is_one_line():
     assert ml.quoted("HOT\nSOUP\n  TODAY") == '"HOT SOUP TODAY"'
     assert ml.quoted('"Well-\nknown  shop"') == '"Well-known shop"'
     assert ml.quoted("Wait -\nwhat?") == '"Wait - what?"'
+
+
+# ---- placement words --------------------------------------------------------
+
+def test_placement_words():
+    where = lambda *box: ml.placement(box, 1000, 1000)
+    assert where(0, 0, 1000, 1000) == "Fills the whole image."
+    assert where(0, 0, 1000, 200) == "Across the top of the image, from left to right."
+    assert where(0, 400, 1000, 600) == "Across the middle of the image, from left to right."
+    assert where(600, 0, 1000, 1000) == "Right side of the image, from top to bottom."
+    assert where(100, 100, 400, 300) == "Top left of the image."
+    assert where(400, 800, 600, 1000) == "Bottom center of the image."
+    assert where(400, 400, 600, 600) == "Center of the image."
+    assert where(600, 400, 800, 600) == "Right side of the image."
+    assert where(900, 400, 1000, 600) == "Far right side of the image."
+    assert where(900, 900, 1000, 1000) == "Bottom right of the image, near the right edge."
+    assert where(330, 300, 530, 700) == "Just left of center of the image."
+    assert where(460, 0, 660, 200) == "Top of the image, just right of center."
+
+
+def test_every_box_caption_ends_with_its_placement():
+    ask = _FakeAsk(_TWO_CHARS_AND_TEXT)
+    d = ml.make_layout(_image(), ask, log=lambda m: None)
+    assert len(d["items"]) == 3
+    for i in d["items"]:
+        assert i["caption"].endswith(". " + ml.placement(i["bbox"], d["width"], d["height"]))
+    assert "of the image" not in d["summary"]["caption"]
+
+
+def test_with_placement_closes_an_unfinished_sentence():
+    assert ml.with_placement("Bold letters", [0, 0, 100, 100], 1000, 1000).startswith("Bold letters. Top")
+
+
+def test_recheck_places_new_text_and_updates_a_moved_box():
+    ask = _TextAsk([_found(([500, 100, 900, 200], "OPEN"))], {"OPEN": "OPEN"})
+    _, texts = _rechecked(ask)
+    assert texts[0]["caption"] == "Bold white letters on a board. Top right of the image."
+    old, new = [384, 128, 1152, 256], [640, 128, 1152, 256]
+    assert ml.placement(old, 1280, 1280) != ml.placement(new, 1280, 1280)
+    d = {"width": 1280, "height": 1280, "bbox_coord_space": "abs", "bbox_format": "xyxy",
+         "summary": {"caption": "A shop."}, "items": [
+             {"label": "text", "text": '"OPEN"', "bbox": old,
+              "caption": ml.with_placement("Mine.", old, 1280, 1280)}]}
+    out = ml.recheck_text(_image(1000, 1000), d, _TextAsk(
+        [_found(([500, 100, 900, 200], "OPEN"))], {"OPEN": "OPEN"}), log=lambda m: None)
+    item = out["items"][0]
+    assert item["caption"] == "Mine. " + ml.placement(item["bbox"], 1280, 1280)

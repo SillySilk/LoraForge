@@ -145,6 +145,10 @@ def _box_rules(omit) -> str:
     return _rules(set(omit) | {"style"}, _BOX_RULES)
 
 
+# The crop hides where it was cut from, so any position the model gives would be wrong.
+_NO_PLACE = " Do not say where in the picture or crop {} is; that is added afterwards."
+
+
 def _rules(omit, keys=OMIT_KEYS) -> str:
     return "".join(" " + _RULES[k] for k in keys if k in omit)
 
@@ -167,7 +171,7 @@ def character_box_prompt(name: str, omit=frozenset(), others=()) -> str:
             f'pose, action and expression, and anything they hold or carry. Do not describe '
             f'how they look or what they wear (no hair, skin, eyes, face, build, age or '
             f'clothing) and do not describe the setting; the main caption covers those.'
-            + with_whom + FRANK + _box_rules(omit))
+            + _NO_PLACE.format("the character") + with_whom + FRANK + _box_rules(omit))
 
 
 def character_looks_prompt(name: str, omit=frozenset(), clothing: bool = True) -> str:
@@ -223,7 +227,7 @@ def box_prompt(label: str, name: str, omit=frozenset(), others=()) -> str:
     looks = "its appearance and pose" if "color" in omit else "its appearance, colours and pose"
     return (f"This is a close crop of one {label} ({name}) from a larger picture. Describe it "
             f"in one to three sentences: what it is, {looks} or position. Plain prose, no "
-            f"lists." + FRANK + _box_rules(omit))
+            f"lists." + _NO_PLACE.format("it") + FRANK + _box_rules(omit))
 
 
 def text_box_prompt(text: str, omit=frozenset(), where: str = "") -> str:
@@ -641,6 +645,42 @@ def validate_draft(d) -> str:
     return ""
 
 
+SPAN = 0.85     # a box this share of the canvas's width (height) runs right across (down) it
+
+
+def placement(box, width: int, height: int) -> str:
+    """Where a box sits, in words, for the end of its caption: MOSS treats the coordinates
+    as a suggestion and follows words better (maintainer, 2026-12-22). Worked out from the
+    box, never by the model, so the two always agree."""
+    x, y = (box[0] + box[2]) / 2 / width, (box[1] + box[3]) / 2 / height
+    wide, tall = (box[2] - box[0]) / width >= SPAN, (box[3] - box[1]) / height >= SPAN
+    row = "top" if y < 0.36 else "bottom" if y > 0.64 else ""
+    side = ("far left" if x < 0.15 else "left" if x < 0.4 else "just left of center" if x < 0.47
+            else "far right" if x > 0.85 else "right" if x > 0.6
+            else "just right of center" if x > 0.53 else "center")
+    if wide and tall:
+        return "Fills the whole image."
+    if wide:
+        return f"Across the {row or 'middle'} of the image, from left to right."
+    if tall:
+        row = ""
+    if side.startswith("just"):
+        where = f"{row.capitalize()} of the image, {side}" if row else f"{side.capitalize()} of the image"
+    elif row:
+        where = (f"{row.capitalize()} {side} of the image" if not side.startswith("far") else
+                 f"{row.capitalize()} {side[4:]} of the image, near the {side[4:]} edge")
+    else:
+        where = f"{side.capitalize()}{'' if side == 'center' else ' side'} of the image"
+    return where + (", from top to bottom." if tall else ".")
+
+
+def with_placement(caption: str, box, width: int, height: int) -> str:
+    """The caption with its box's placement as the last sentence."""
+    caption = caption.strip()
+    end = "" if re.search(r"[.!?][\"'”’)]*$", caption) else "."
+    return f"{caption}{end} {placement(box, width, height)}"
+
+
 def crop_rect(box, width: int, height: int, margin: float = 0.10) -> list:
     """The box widened by `margin` of its own size on each side, clamped to the canvas."""
     x1, y1, x2, y2 = box
@@ -828,9 +868,15 @@ def recheck_text(image, draft: dict, ask, omit=frozenset(), log=print):
                     None)
         if same:
             item = {**same, "bbox": box}
+            was = placement(same["bbox"], width, height)
+            if same["caption"].endswith(was):     # the box may have moved
+                item["caption"] = same["caption"][:-len(was)] + placement(box, width, height)
         else:
+            context = where(box)
             caption = _text_caption(ask, image, box, width, height, words, omit, log,
-                                    where=where(box))
+                                    where=context)
+            if not context:      # on a panel page the caption places it in its panel
+                caption = with_placement(caption, box, width, height)
             item = {"label": "text", "caption": caption, "bbox": box, "text": quoted(words)}
         texts.append(item)
         log(f"[Layout] ({n}/{len(boxed)}) text: {quoted(words)}")
@@ -955,7 +1001,8 @@ def make_layout(image, ask, omit=frozenset(), log=print, think_find=False, pick=
                 cast_looks.append(with_name(looks, names[id(eb)]))
             else:
                 log(f"[Layout] no description of how {names[id(eb)]} looks.")
-        item = {"label": entry["label"], "caption": caption, "bbox": box}
+        item = {"label": entry["label"], "bbox": box,
+                "caption": with_placement(caption, box, width, height)}
         if "text" in entry:
             item["text"] = quoted(entry["text"])
         items.append(item)

@@ -28,7 +28,9 @@ class BackendError(Exception):
     """The model could not be loaded or stopped answering; the message says why."""
 
 
-def gguf_request_body(prompt: str, data_url: str, max_tokens: int) -> dict:
+def gguf_request_body(prompt: str, data_url: str, max_tokens: int, think=None) -> dict:
+    """`think` is jc.gguf_thinking's answer for the loaded model; none means it can be off."""
+    think = think or jc.gguf_thinking("")
     return {
         "messages": [
             {"role": "system", "content": SYSTEM},
@@ -36,12 +38,12 @@ def gguf_request_body(prompt: str, data_url: str, max_tokens: int) -> dict:
                 {"type": "image_url", "image_url": {"url": data_url}},
                 {"type": "text", "text": prompt}]},
         ],
-        "max_tokens": max_tokens,
+        "max_tokens": max_tokens + think["extra_tokens"],
         "temperature": 0.2,
         "top_p": 0.9,
-        # Qwen3.5 is a thinking model; its reasoning stays off, since it eats the token
-        # budget (the layout's Think switch asks for short notes instead).
-        "chat_template_kwargs": {"enable_thinking": False},
+        # The model's own reasoning stays off (or brief, where it can't be), since it eats
+        # the token budget (the layout's Think switch asks for short notes instead).
+        "chat_template_kwargs": think["kwargs"],
     }
 
 
@@ -100,10 +102,11 @@ class GgufBackend:
                 raise BackendError(f"llama.cpp did not finish loading in 5 minutes. "
                                    f"Detail: {self.server_log}")
             time.sleep(1)
+        self.think = jc.gguf_thinking(jc.gguf_template(self.base))
         log("[Layout] Model ready on llama.cpp.")
 
     def ask(self, image, prompt: str, max_tokens: int) -> str:
-        body = gguf_request_body(prompt, _data_url(image), max_tokens)
+        body = gguf_request_body(prompt, _data_url(image), max_tokens, self.think)
         req = urllib.request.Request(
             self.base + "/v1/chat/completions", data=json.dumps(body).encode("utf-8"),
             headers={"Content-Type": "application/json"})

@@ -195,6 +195,7 @@ def run_gguf(args, todo, cast, characters) -> int:
 
     done = 0
     try:
+        think = gguf_thinking(gguf_template(base))
         for img in todo:
             try:
                 prompt = characters.describe_prompt_for_image(
@@ -208,12 +209,12 @@ def run_gguf(args, todo, cast, characters) -> int:
                     ],
                     # Fast enough that a long caption is affordable; 256 cut long
                     # prose off mid-sentence.
-                    "max_tokens": max(args.max_new_tokens, 512),
+                    "max_tokens": max(args.max_new_tokens, 512) + think["extra_tokens"],
                     "temperature": 0.6,
                     "top_p": 0.9,
-                    # Qwen3.5 is a thinking model; a hidden reasoning block would eat
-                    # the token budget before the caption starts.
-                    "chat_template_kwargs": {"enable_thinking": False},
+                    # A hidden reasoning block would eat the token budget before the
+                    # caption starts.
+                    "chat_template_kwargs": think["kwargs"],
                 }
                 req = urllib.request.Request(
                     base + "/v1/chat/completions", data=json.dumps(body).encode("utf-8"),
@@ -238,6 +239,26 @@ def run_gguf(args, todo, cast, characters) -> int:
             proc.kill()
     log(f"[Describe] Done. Wrote {done} caption(s).")
     return 0
+
+
+def gguf_thinking(template: str) -> dict:
+    """How to ask this model for a plain answer, judged by its chat template.
+
+    Qwen-style templates can switch thinking off. Muse Glimmer's can't, and defaults to
+    its longest thinking, which eats the token budget before the answer: ask it to think
+    briefly and leave room for that.
+    """
+    if "reasoning_effort" in template and "enable_thinking" not in template:
+        return {"kwargs": {"reasoning_effort": "low"}, "extra_tokens": 1024}
+    return {"kwargs": {"enable_thinking": False}, "extra_tokens": 0}
+
+
+def gguf_template(base: str) -> str:
+    """The loaded model's chat template, from llama-server."""
+    import json
+    import urllib.request
+    with urllib.request.urlopen(base + "/props", timeout=30) as r:
+        return json.loads(r.read().decode("utf-8")).get("chat_template") or ""
 
 
 def load_cast(folder):

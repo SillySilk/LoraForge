@@ -64,7 +64,7 @@ class GgufBackend:
         root = str(_HERE.parent)
         if root not in sys.path:
             sys.path.append(root)
-        from core.describe_models import gguf_problem
+        from core.describe_models import gguf_problem, gguf_server_command
         problem = gguf_problem(gguf_model, gguf_mmproj)
         if problem:
             raise BackendError(problem)
@@ -74,9 +74,7 @@ class GgufBackend:
                                f"Re-run install.bat to fetch it.")
         self.max_time = max_time
         port = jc._free_port()
-        cmd = [str(server), "-m", gguf_model, "--mmproj", gguf_mmproj, "-ngl", "99",
-               "-c", "8192", "-np", "1", "--host", "127.0.0.1", "--port", str(port),
-               "--no-webui"]
+        cmd = gguf_server_command(str(server), gguf_model, gguf_mmproj, port)
         log(f"[Layout] Loading {Path(gguf_model).name} with llama.cpp…")
         flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         self.server_log = Path(root) / "logs" / "llama_server.log"

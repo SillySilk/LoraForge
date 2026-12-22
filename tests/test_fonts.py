@@ -11,7 +11,7 @@ from utils.styles import build_stylesheet
 
 _app = QApplication.instance() or QApplication([])
 
-ROLES = {"display", "marker", "type", "body"}
+ROLES = {"display", "body"}
 
 
 def _reset():
@@ -22,6 +22,12 @@ def test_forge_mode_is_byte_identical_to_loaded_families():
     loaded = fonts.load_app_fonts()
     assert fonts.resolve_families("forge") == dict(loaded)
     assert build_stylesheet(fonts.resolve_families("forge")) == build_stylesheet(loaded)
+
+
+def test_bundled_fonts_register_under_the_names_the_stylesheet_uses():
+    from PySide6.QtGui import QFontDatabase
+    fonts.load_app_fonts()
+    assert {"Averia Serif Libre", "Figtree"} <= set(QFontDatabase.families())
 
 
 def test_system_mode_collapses_all_roles_to_ui_stack():
@@ -62,9 +68,9 @@ def test_family_prefers_active_families():
 def test_primary_family_extracts_first_name():
     _reset()
     fonts.load_app_fonts()
-    assert fonts.primary_family("type") == "Special Elite"
+    assert fonts.primary_family("body") == "Figtree"
     fonts.ACTIVE_FAMILIES.update(fonts.resolve_families("custom", "Arial"))
-    assert fonts.primary_family("type") == "Arial"
+    assert fonts.primary_family("body") == "Arial"
     _reset()
 
 

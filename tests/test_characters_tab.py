@@ -23,9 +23,9 @@ def _bundle_titles(tab):
     for i in range(tab._bundles_layout.count()):
         w = tab._bundles_layout.itemAt(i).widget()
         if isinstance(w, QFrame):
-            # the name label carries af_display_gold (solo/ensemble) or ready_row_err (warn)
+            # the name label is a section title (solo/ensemble) or an error label (warn)
             for lbl in w.findChildren(QLabel):
-                if lbl.objectName() in ("af_display_gold", "ready_row_err"):
+                if lbl.objectName() in ("label_section", "label_bad"):
                     titles.append(lbl.text())
                     break
     return titles

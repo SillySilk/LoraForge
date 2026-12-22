@@ -144,11 +144,11 @@ def test_home_buttons_emit_train_only_and_caption_variants():
     t.run_requested.connect(lambda: plain.append("forge"))
     texts = {b.text(): b for b in t.findChildren(type(t._add_batch_btn))}
     t._start_train_btn.click()
-    texts["⚒  Caption + Train"].click()
+    texts["Caption + Train"].click()
     assert got == [] and plain == ["train", "forge"]
     t._cast_check.setChecked(True)
     t._start_train_btn.click()
-    texts["⚒  Caption + Train"].click()
+    texts["Caption + Train"].click()
     assert got == [False, True] and plain == ["train", "forge"]
     assert "⚒  Forge It" not in texts
 

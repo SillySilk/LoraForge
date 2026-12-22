@@ -9,11 +9,13 @@ See docs/superpowers/specs/2026-06-24-workflow-progress-rail-and-train-streamlin
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
 
-# Segment text colors by state (dark gold theme).
-_DONE = "#7ed957"      # green check — step complete
-_CURRENT = "#f4d160"   # bright gold — the active step
-_TODO = "#8a8a93"      # dim grey — not done yet
-_OPTIONAL = "#9a8f5f"  # muted gold — optional / not-applicable
+from utils.styles import OFF, PANEL, PEACH, QUIET, TEAL
+
+# Segment text colors by state.
+_DONE = TEAL      # step complete
+_CURRENT = PEACH   # the active step
+_TODO = OFF      # not done yet
+_OPTIONAL = QUIET  # optional / not-applicable
 
 
 class ProgressRail(QWidget):
@@ -23,7 +25,7 @@ class ProgressRail(QWidget):
         super().__init__(parent)
         self.setObjectName("progress_rail")
         self.setStyleSheet(
-            "#progress_rail{background:#100e08;border-bottom:1px solid #2a2a1e;}")
+            "#progress_rail{background:%s;}" % PANEL)
         row = QHBoxLayout(self)
         row.setContentsMargins(18, 6, 18, 6)
         row.setSpacing(6)
@@ -97,7 +99,7 @@ class ProgressRail(QWidget):
         btn = self._segs[key]
         btn.setText(text)
         btn.setStyleSheet(
-            f"#rail_seg{{color:{color};font-size:12px;font-weight:{weight};"
+            f"#rail_seg{{color:{color};font-size:14px;font-weight:{weight};"
             "border:none;background:transparent;padding:2px 6px;text-align:left;}"
             "#rail_seg:hover{text-decoration:underline;}")
 

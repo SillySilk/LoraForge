@@ -1,5 +1,5 @@
 from PySide6.QtCore import Qt, QSize, QSettings, Signal
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -25,14 +25,15 @@ from ui.train_tab import TrainTab
 from ui.batch_tab import BatchTab
 from ui.caption_tab import CaptionTab
 from ui.progress_rail import ProgressRail
-from utils.styles import asset_url
+from ui.painting import Painting
+from utils.styles import asset_url, icon
 
 
 class NavButton(QPushButton):
-    """Forge-shell nav item: icon + typewriter label, 46px tall, collapsible.
+    """Sidebar item: icon and label, collapsible.
 
     Collapsing hides the label and centres the icon so the sidebar becomes a
-    76px icon-only rail.
+    68px icon-only rail.
     """
 
     def __init__(self, text: str, parent=None):
@@ -41,7 +42,7 @@ class NavButton(QPushButton):
         self.setCheckable(False)
         self._selected = False
         self._label = text
-        self.setFixedHeight(46)
+        self.setFixedHeight(44)
         self.setFlat(True)
         self.setCursor(Qt.PointingHandCursor)
 
@@ -83,7 +84,7 @@ class UpdateAvailableDialog(QDialog):
 
     def __init__(self, payload, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Update Available")
+        self.setWindowTitle("Update available")
         self.do_update = False
         self.dont_show_again = False
         lay = QVBoxLayout(self)
@@ -94,7 +95,7 @@ class UpdateAvailableDialog(QDialog):
         buttons = QDialogButtonBox()
         dismiss = buttons.addButton("Dismiss", QDialogButtonBox.RejectRole)
         update = buttons.addButton("Update", QDialogButtonBox.AcceptRole)
-        update.setObjectName("btn_primary")
+        update.setObjectName("btn_start")
         dismiss.clicked.connect(self._on_dismiss)
         update.clicked.connect(self._on_update)
         lay.addWidget(buttons)
@@ -162,152 +163,59 @@ class MainWindow(QMainWindow):
         root_layout.setContentsMargins(0, 0, 0, 0)
         root_layout.setSpacing(0)
 
-        # ---- Sidebar (forge shell — flame emblem, blackletter wordmark, nav,
-        #      decor block, pinned Setup + version; collapses to a 76px rail) ----
+        # ---- Sidebar: name, nav, pinned Setup + version; collapses to a 68px rail ----
         sidebar = QWidget()
         sidebar.setObjectName("af_sidebar")
-        sidebar.setFixedWidth(250)
         self._sidebar = sidebar
         sidebar_layout = QVBoxLayout(sidebar)
-        sidebar_layout.setContentsMargins(0, 0, 0, 0)
-        sidebar_layout.setSpacing(0)
+        sidebar_layout.setContentsMargins(12, 16, 12, 12)
+        sidebar_layout.setSpacing(4)
 
-        # Collapse toggle — top-right of the sidebar (flips ‹ / ›).
-        collapse_row = QWidget()
-        cr = QHBoxLayout(collapse_row)
-        cr.setContentsMargins(0, 11, 11, 0)
-        cr.addStretch()
-        self._collapse_btn = QPushButton("‹")
-        self._collapse_btn.setObjectName("af_collapse_btn")
-        self._collapse_btn.setFixedSize(26, 26)
-        self._collapse_btn.setCursor(Qt.PointingHandCursor)
-        self._collapse_btn.clicked.connect(self._toggle_sidebar)
-        cr.addWidget(self._collapse_btn)
-        sidebar_layout.addWidget(collapse_row)
-
-        # Branding — emblem + blackletter wordmark + "Heretics Only" eyebrow.
-        brand_widget = QWidget()
-        brand_widget.setObjectName("af_sidebar")
-        brand_layout = QVBoxLayout(brand_widget)
-        brand_layout.setContentsMargins(0, 6, 0, 12)
-        brand_layout.setSpacing(6)
-
-        # The brand badge fills the sidebar's full width (one badge per page; the
-        # decor seal further down uses the older drawn forge mark instead).
-        self._emblem = QLabel()
-        self._emblem_pm = QPixmap(asset_url("emblem.png"))
-        if not self._emblem_pm.isNull():
-            self._emblem.setPixmap(self._emblem_pm.scaledToWidth(250, Qt.SmoothTransformation))
-        self._emblem.setAlignment(Qt.AlignHCenter)
-        self._emblem.setStyleSheet("background-color: transparent;")
-        brand_layout.addWidget(self._emblem)
-
+        brand = QHBoxLayout()
         self._wordmark = QLabel("LoRA Forge")
         self._wordmark.setObjectName("af_wordmark")
-        self._wordmark.setAlignment(Qt.AlignHCenter)
-        brand_layout.addWidget(self._wordmark)
-
-        self._brand_eyebrow = QLabel("HERETICS ONLY")
-        self._brand_eyebrow.setObjectName("af_eyebrow")
-        self._brand_eyebrow.setAlignment(Qt.AlignHCenter)
-        brand_layout.addWidget(self._brand_eyebrow)
-
-        sidebar_layout.addWidget(brand_widget)
-
-        # Gold hairline rule.
-        self._brand_rule = QFrame()
-        self._brand_rule.setObjectName("af_rule")
-        self._brand_rule.setFixedHeight(2)
-        rule_wrap = QWidget()
-        rw = QHBoxLayout(rule_wrap)
-        rw.setContentsMargins(18, 6, 18, 12)
-        rw.addWidget(self._brand_rule)
-        sidebar_layout.addWidget(rule_wrap)
+        brand.addWidget(self._wordmark)
+        self._collapse_btn = QPushButton()
+        self._collapse_btn.setObjectName("af_collapse_btn")
+        self._collapse_btn.setFixedSize(32, 32)
+        self._collapse_btn.setCursor(Qt.PointingHandCursor)
+        self._collapse_btn.clicked.connect(self._toggle_sidebar)
+        brand.addWidget(self._collapse_btn)
+        sidebar_layout.addLayout(brand)
+        sidebar_layout.addSpacing(14)
 
         # Primary nav. Setup is pinned at the bottom (set-once concern), stack index 1.
         self._nav_buttons = []  # list of (NavButton, stack_index)
-        nav_wrap = QWidget()
-        nav_wrap.setObjectName("af_sidebar")
-        nav_layout = QVBoxLayout(nav_wrap)
-        nav_layout.setContentsMargins(10, 0, 10, 0)
-        nav_layout.setSpacing(2)
         nav_items = [
-            ("  Home", 0, "home"),
-            ("  Dataset", 2, "dataset"),
-            ("  Characters", 3, "characters"),
-            ("  Train", 4, "train"),
-            ("  Batch", 5, "batch"),
-            ("  Caption", 6, "dataset"),
+            ("Home", 0, "home"),
+            ("Dataset", 2, "dataset"),
+            ("Characters", 3, "characters"),
+            ("Train", 4, "train"),
+            ("Batch", 5, "batch"),
+            ("Caption", 6, "caption"),
         ]
         for label, index, icon_name in nav_items:
             btn = NavButton(label)
-            _icon = QIcon(asset_url(f"nav/{icon_name}.png"))
-            if not _icon.isNull():
-                btn.setIcon(_icon)
-                btn.setIconSize(QSize(18, 18))
+            btn.setIcon(icon(icon_name))
+            btn.setIconSize(QSize(20, 20))
             btn.clicked.connect(lambda checked=False, i=index: self._switch_tab(i))
-            nav_layout.addWidget(btn)
+            sidebar_layout.addWidget(btn)
             self._nav_buttons.append((btn, index))
-
-        # Presets — not a screen: jumps Home and opens the Train Presets modal
-        # (optimizer preset, sample previews, run options). Second way into the same
-        # Home-owned panel, so the single-source-of-truth rule holds.
-        presets_btn = NavButton("  Presets")
-        _presets_icon = QIcon(asset_url("nav/presets.png"))
-        if not _presets_icon.isNull():
-            presets_btn.setIcon(_presets_icon)
-            presets_btn.setIconSize(QSize(18, 18))
-        presets_btn.clicked.connect(self._open_presets_modal)
-        nav_layout.addWidget(presets_btn)
-        sidebar_layout.addWidget(nav_wrap)
-
-        # Decor block — marker scrawl + wax-seal emblem + members line.
-        self._decor = QWidget()
-        self._decor.setObjectName("af_sidebar")
-        decor_layout = QVBoxLayout(self._decor)
-        decor_layout.setContentsMargins(24, 22, 24, 8)
-        decor_layout.setSpacing(12)
-        quote = QLabel("“Forge it in fire.\nWalk away.”")
-        quote.setObjectName("af_decor_quote")
-        quote.setWordWrap(True)
-        decor_layout.addWidget(quote)
-        seal = QLabel()
-        seal_pm = QPixmap(asset_url("forge_seal.png"))  # the old flame mark, not the badge
-        if not seal_pm.isNull():
-            seal.setPixmap(seal_pm.scaledToHeight(46, Qt.SmoothTransformation))
-        seal.setAlignment(Qt.AlignHCenter)
-        seal.setStyleSheet("background-color: transparent;")
-        decor_layout.addWidget(seal)
-        members = QLabel("MEMBERS · EST. NOWHERE")
-        members.setObjectName("af_decor_meta")
-        members.setAlignment(Qt.AlignHCenter)
-        members.setWordWrap(True)
-        decor_layout.addWidget(members)
-        sidebar_layout.addWidget(self._decor)
 
         sidebar_layout.addStretch()
 
-        # Pinned bottom — Setup nav + version stamp.
-        btm_wrap = QWidget()
-        btm_wrap.setObjectName("af_sidebar")
-        btm_layout = QVBoxLayout(btm_wrap)
-        btm_layout.setContentsMargins(10, 0, 10, 10)
-        btm_layout.setSpacing(2)
-        gear = NavButton("  Setup")
-        _gear_icon = QIcon(asset_url("nav/setup.png"))
-        if not _gear_icon.isNull():
-            gear.setIcon(_gear_icon)
-            gear.setIconSize(QSize(18, 18))
+        gear = NavButton("Setup")
+        gear.setIcon(icon("setup"))
+        gear.setIconSize(QSize(20, 20))
         gear.clicked.connect(lambda checked=False: self._switch_tab(1))
-        btm_layout.addWidget(gear)
+        sidebar_layout.addWidget(gear)
         self._nav_buttons.append((gear, 1))
 
         from core.version import __version__
-        self._ver_label = QLabel(f"v{__version__} · EST. NOWHERE")
+        self._ver_label = QLabel(f"Version {__version__}")
         self._ver_label.setObjectName("af_ver")
         self._ver_label.setAlignment(Qt.AlignCenter)
-        btm_layout.addWidget(self._ver_label)
-        sidebar_layout.addWidget(btm_wrap)
+        sidebar_layout.addWidget(self._ver_label)
 
         root_layout.addWidget(sidebar)
 
@@ -319,32 +227,31 @@ class MainWindow(QMainWindow):
         except Exception:
             self._sidebar_collapsed = False
 
-        # ---- Content area (ember backdrop + header bar + stack) ----
+        # ---- Content area (painted header + stack) ----
         content = QWidget()
         content.setObjectName("app_bg")
         content_layout = QVBoxLayout(content)
         content_layout.setContentsMargins(0, 0, 0, 0)
         content_layout.setSpacing(0)
 
-        header = QWidget()
-        header.setObjectName("app_header")
-        header.setFixedHeight(66)
-        hb = QHBoxLayout(header)
-        hb.setContentsMargins(34, 0, 34, 0)
-        hb.setSpacing(14)
+        # Titles sit on the painting's open sky, so they are ink, not cream.
+        self._header = Painting(QPixmap(asset_url("anvil.webp")))
+        hb = QVBoxLayout(self._header)
+        hb.setContentsMargins(28, 0, 28, 0)
+        hb.setSpacing(2)
+        hb.addStretch()
         self._header_title = QLabel("Home")
         self._header_title.setObjectName("af_screen_title")
-        hb.addWidget(self._header_title, 0, Qt.AlignVCenter)
-        self._header_eyebrow = QLabel("THE BENCH")
-        self._header_eyebrow.setObjectName("af_screen_eyebrow")
-        hb.addWidget(self._header_eyebrow, 0, Qt.AlignBottom)
-        self._header_eyebrow.setContentsMargins(0, 0, 0, 16)
+        hb.addWidget(self._header_title)
+        self._header_lead = QLabel("")
+        self._header_lead.setObjectName("af_screen_lead")
+        hb.addWidget(self._header_lead)
         hb.addStretch()
-        content_layout.addWidget(header)
+        content_layout.addWidget(self._header)
 
         # Global Load → Name → Caption → Train rail (advisory orientation + navigation).
-        # The forge redesign folds this orientation into the sidebar nav + per-screen
-        # header eyebrows, so the rail is kept (wiring intact) but hidden.
+        # The sidebar and the per-screen header carry this now, so the rail is kept
+        # (wiring intact) but hidden.
         self._rail = ProgressRail()
         self._rail.setVisible(False)
         content_layout.addWidget(self._rail)
@@ -460,7 +367,7 @@ class MainWindow(QMainWindow):
         # Add-to-batch from the Train tab populates the Batch queue
         self._train_tab.add_to_batch_requested.connect(self._batch_tab.add_run)
 
-        # Home's "➕ Add to Batch" (Lever band) queues the current cockpit-mirrored run
+        # Home's "Add to batch" (Lever band) queues the current cockpit-mirrored run
         self._home_tab.add_to_batch_requested.connect(self._train_tab.add_current_to_batch)
 
         # Loading a set restores its dataset + trigger into the Dataset tab
@@ -492,7 +399,7 @@ class MainWindow(QMainWindow):
         self._train_tab.config_overrides_changed.connect(self._home_tab.set_advanced_count)
         self._train_tab.config_overrides_changed.connect(
             lambda _n: self._refresh_home_summary())
-        # 📜 beside Start → the same config preview the Options modal offers
+        # More → Preview config files → the same config preview the Options modal offers
         self._home_tab.preview_config_requested.connect(self._train_tab._preview_config)
 
         # Setup owns the describe-model choice; Home only mirrors it.
@@ -568,18 +475,13 @@ class MainWindow(QMainWindow):
             pass
 
     def _apply_sidebar_collapsed(self):
-        """Switch the sidebar between the 250px full panel and the 76px icon rail."""
+        """Switch the sidebar between the 208px full panel and the 68px icon rail."""
         collapsed = self._sidebar_collapsed
-        self._sidebar.setFixedWidth(76 if collapsed else 250)
-        self._collapse_btn.setText("›" if collapsed else "‹")
+        self._sidebar.setFixedWidth(68 if collapsed else 208)
+        self._collapse_btn.setIcon(icon("right" if collapsed else "left"))
         self._collapse_btn.setToolTip("Expand sidebar" if collapsed else "Collapse sidebar")
-        for widget in (self._wordmark, self._brand_eyebrow, self._brand_rule,
-                       self._decor, self._ver_label):
+        for widget in (self._wordmark, self._ver_label):
             widget.setVisible(not collapsed)
-        # Shrink the emblem and hide nav labels in the collapsed rail.
-        if not self._emblem_pm.isNull():
-            self._emblem.setPixmap(self._emblem_pm.scaledToWidth(
-                64 if collapsed else 250, Qt.SmoothTransformation))
         for btn, _ in self._nav_buttons:
             btn.set_collapsed(collapsed)
 
@@ -589,19 +491,21 @@ class MainWindow(QMainWindow):
             btn.set_selected(idx == index)
 
         tab_names = ["Home", "Setup", "Dataset", "Characters", "Train", "Batch", "Caption"]
-        eyebrows = ["The Bench", "The Workshop", "The Cutting Room",
-                    "The Roster", "The Furnace", "The Line", "The Scribe"]
+        leads = ["Choose a folder, caption it, then train it.",
+                 "Where your models, tools and output live.",
+                 "Every image in the set and its caption.",
+                 "Who is in the set.",
+                 "Watch a run as it happens, or pick up an old one.",
+                 "Queue several sets and run them one after another.",
+                 "Caption one picture on its own."]
         self._header_title.setText(tab_names[index])
-        self._header_eyebrow.setText(eyebrows[index].upper())
-        self._status_bar.showMessage(f"{tab_names[index]} tab active")
+        self._header_lead.setText(leads[index])
+        # Home greets with more of the painting; the working screens keep it slim.
+        self._header.setFixedHeight(156 if index == 0 else 100)
+        self._header_title.setStyleSheet(f"font-size: {44 if index == 0 else 32}px;")
         if index == 0:
             self._home_tab.refresh(self._collect_home_context())
         self._refresh_rail()
-
-    def _open_presets_modal(self):
-        """Sidebar Presets item: jump to Home and open the Training Presets picker."""
-        self._switch_tab(0)
-        self._open_preset_picker()
 
     # ------------------------------------------------------------------
     # Training presets (intent profiles)
@@ -619,7 +523,7 @@ class MainWindow(QMainWindow):
         from PySide6.QtWidgets import QListWidget, QListWidgetItem
         presets = tp.presets_for(self._presets_store(), self._train_tab.model())
         modal = ForgeModal(
-            self, title="Training Presets", eyebrow="The Set · Preset",
+            self, title="Training Presets",
             subtitle="Pick the training intent — nothing changes until you hit Select.",
             max_width=560)
         lst = QListWidget()
@@ -635,23 +539,19 @@ class MainWindow(QMainWindow):
             rv.setContentsMargins(10, 7, 10, 7)
             rv.setSpacing(1)
             name_lbl = QLabel(p.name)
-            name_lbl.setStyleSheet(
-                "background: transparent; color: #e8e0c8; font-size: 14px; font-weight: 700;")
+            name_lbl.setObjectName("label_heading")
             summ_lbl = QLabel(tp.summary_line(p))
-            summ_lbl.setStyleSheet(
-                "background: transparent; color: #8a8a93; font-size: 11px;")
+            summ_lbl.setObjectName("label_field")
             math_lbl = QLabel(tp.formula_line(p, self._train_tab.model()))
-            math_lbl.setStyleSheet(
-                "background: transparent; color: #a8925a; font-size: 10px; font-style: italic;")
+            math_lbl.setObjectName("label_field")
             for lbl in (name_lbl, summ_lbl, math_lbl):
                 rv.addWidget(lbl)
-            row.setStyleSheet("background: transparent;")
             item.setSizeHint(row.sizeHint())
             lst.addItem(item)
             lst.setItemWidget(item, row)
             if p.name == self._preset_name:
                 lst.setCurrentItem(item)
-        lst.setMinimumHeight(min(420, 68 * lst.count() + 12))
+        lst.setMinimumHeight(min(420, 76 * lst.count() + 12))
         modal.body.addWidget(lst)
         hint = QLabel("Add your own in Setup → Training Presets.")
         hint.setObjectName("af_eyebrow_mute")
@@ -685,7 +585,7 @@ class MainWindow(QMainWindow):
         from ui.forge_modal import ForgeModal
         current = self._train_tab.caption_style()
         modal = ForgeModal(
-            self, title="Compare caption styles", eyebrow="The Set · Compare",
+            self, title="Compare caption styles",
             subtitle=f"Two batch runs of this set, identical except caption style "
                      f"({compare.STYLE_LABEL[current]} vs the one you pick). The folder is "
                      "captioned with both prose and tags first when needed. When both "
@@ -790,11 +690,10 @@ class MainWindow(QMainWindow):
         rows = compare.final_previews(entry, self._train_tab._output_dir,
                                       self._comparison_statuses(entry), shipped)
         modal = ForgeModal(self, title="Caption style comparison",
-                           eyebrow="The Set · Compare",
                            subtitle="Same prompts, same seeds — only the caption style differs.",
                            max_width=880)
         modal.body.addWidget(CompareView(entry, rows))
-        modal.add_footer_button("Close", primary=True).clicked.connect(modal.close_modal)
+        modal.add_footer_button("Close").clicked.connect(modal.close_modal)
         modal.open()
 
     def _free_memory(self):
@@ -853,7 +752,7 @@ class MainWindow(QMainWindow):
             return
         name = models.get(self._train_tab.model()).name
         modal = ForgeModal(
-            self, title=f"Advanced settings — {name}", eyebrow="The Set · Advanced",
+            self, title=f"Advanced settings — {name}",
             subtitle="Everything the trainer will receive for this run. Changed settings "
                      "are highlighted; they apply to this run until you change model.",
             max_width=880)
@@ -914,7 +813,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Cannot save preset", str(e))
             return False
         self._preset_name = preset.name
-        self._home_tab.set_preset_label(preset.name, preset.subject_type)
+        self._home_tab.set_preset_label(preset.name)
         self._status_bar.showMessage(f"Saved preset: {preset.name}", 6000)
         return True
 
@@ -925,7 +824,7 @@ class MainWindow(QMainWindow):
             return
         self._preset_name = p.name
         self._train_tab.apply_preset(p)
-        self._home_tab.set_preset_label(p.name, p.subject_type)
+        self._home_tab.set_preset_label(p.name)
         self._home_tab.refresh(self._collect_home_context())
         self._status_bar.showMessage(f"Preset: {p.name} — {tp.summary_line(p)}", 6000)
 
@@ -1088,7 +987,7 @@ class MainWindow(QMainWindow):
         current = tp.find(self._presets_store(), self._preset_name)
         if current is None or current.subject_type != subject:
             self._preset_name = tp.builtin_for_subject(subject).name
-        self._home_tab.set_preset_label(self._preset_name, subject)
+        self._home_tab.set_preset_label(self._preset_name)
         self._characters_tab.set_anchor_gate(is_style)
 
     def _on_home_run(self):
@@ -1324,7 +1223,7 @@ class MainWindow(QMainWindow):
             self._switch_tab(4)
             self._train_tab.show_recovery_banner(rd)
 
-    # ---- self-update (Home footer "⟳ Updates") ----
+    # ---- self-update (Home, More → Check for updates) ----
 
     def _on_update_check(self):
         """Check GitHub main for a newer version — network runs off the UI thread."""

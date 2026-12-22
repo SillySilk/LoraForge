@@ -12,7 +12,7 @@ import io
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal, QSize
-from PySide6.QtGui import QIcon, QImage, QPixmap, QPainter, QPainterPath, QPen, QColor
+from PySide6.QtGui import QIcon, QImage, QPixmap, QPainter, QPainterPath
 from PySide6.QtWidgets import (
     QCheckBox, QFrame, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListView, QListWidget,
     QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget,
@@ -48,7 +48,7 @@ def _thumb_pixmap(path: str, size: int = THUMB) -> QPixmap:
 
 
 def _circular_avatar(path: str, size: int = 56) -> QPixmap:
-    """A gold-ringed circular mugshot for a roster card header."""
+    """A round portrait for a roster card header."""
     src = _thumb_pixmap(path, size)
     out = QPixmap(size, size)
     out.fill(Qt.transparent)
@@ -59,8 +59,6 @@ def _circular_avatar(path: str, size: int = 56) -> QPixmap:
     p.setClipPath(clip)
     p.drawPixmap(0, 0, src)
     p.setClipping(False)
-    p.setPen(QPen(QColor("#d4af37"), 2))
-    p.drawEllipse(1, 1, size - 3, size - 3)
     p.end()
     return out
 
@@ -146,10 +144,12 @@ class CharactersTab(QWidget):
         root.setSpacing(10)
 
         head = QHBoxLayout()
-        title = QLabel("The Roster")
-        title.setObjectName("af_screen_title")
-        head.addWidget(title)
-        head.addStretch()
+        # Provenance: where the names come from and how to change them.
+        caption = QLabel("Names come from your file names (NAME_SERIAL_CATEGORY) and go into "
+                         "every caption. Rename files on the Dataset screen to change them.")
+        caption.setObjectName("af_marker")
+        caption.setWordWrap(True)
+        head.addWidget(caption, 1)
         # One of the few controls off Home (allowed exception): a data repair, not a
         # run control -- merge two names for one character.
         self._consolidate_btn = QPushButton("Consolidate")
@@ -172,13 +172,6 @@ class CharactersTab(QWidget):
         self._bundles_layout.setAlignment(Qt.AlignTop)
         self._scroll.setWidget(self._bundles_host)
         root.addWidget(self._scroll, 1)
-
-        # Provenance + style anchor pinned to the bottom (per the handoff).
-        caption = QLabel("Names are read from your filenames (NAME_SERIAL_CATEGORY) and written "
-                         "into every caption automatically. Rename on the Dataset tab to change them.")
-        caption.setObjectName("af_marker")
-        caption.setWordWrap(True)
-        root.addWidget(caption)
 
         self._anchor_row = QWidget()
         anchor_row = QHBoxLayout(self._anchor_row)
@@ -247,18 +240,18 @@ class CharactersTab(QWidget):
             avatar.setFixedSize(56, 56)
             head.addWidget(avatar)
         nm = QLabel(name)
-        nm.setObjectName("af_display_gold" if not warn else "ready_row_err")
+        nm.setObjectName("label_section" if not warn else "label_bad")
         head.addWidget(nm)
         if not warn:
-            tag = QLabel(category.upper())
-            tag.setObjectName("af_chip")
+            tag = QLabel(category)
+            tag.setObjectName("label_field")
             head.addWidget(tag)
         head.addStretch()
-        cnt = QLabel(f"{count} image(s)")
+        cnt = QLabel(f"{count} image" if count == 1 else f"{count} images")
         cnt.setObjectName("af_eyebrow_mute")
         head.addWidget(cnt)
         if show_fix:
-            fix = QPushButton("Fix Names")
+            fix = QPushButton("Fix names")
             fix.setObjectName("btn_primary")
             fix.setCursor(Qt.PointingHandCursor)
             fix.clicked.connect(self._open_validator)
@@ -308,7 +301,7 @@ class CharactersTab(QWidget):
                 [paths[n] for n in grp["images"] if n in paths], category="Ensemble"))
         if b["needs_naming"]:
             self._bundles_layout.addWidget(self._make_bundle(
-                "⚠  Needs naming", len(b["needs_naming"]),
+                "Needs naming", len(b["needs_naming"]),
                 [paths[n] for n in b["needs_naming"] if n in paths],
                 warn=True, show_fix=True))
         if not (b["needs_naming"] or b["solo"] or b["combined"]):

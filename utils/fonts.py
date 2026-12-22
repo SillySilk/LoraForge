@@ -1,15 +1,10 @@
-"""Bundle-and-load the four Thing-o-Matic / forge display faces.
+"""Load the two bundled faces: Averia Serif Libre for titles, Figtree for the rest.
 
-The redesign leans on four hand-picked Google faces (Pirata One, Permanent
-Marker, Special Elite, Crimson Pro). We ship the .ttf files in ``assets/fonts``
-and register them at startup via ``QFontDatabase`` so the app looks right on any
-machine with no system-install dependency — matching the "local-only desktop
-app" goal.
+They ship in ``assets/fonts`` and are registered at startup via ``QFontDatabase``, so
+the app looks the same on any machine without a system install.
 
-Call :func:`load_app_fonts` once, after the ``QApplication`` exists but before
-the stylesheet is applied. It returns the map of logical role -> resolved family
-name so the QSS layer can reference exactly what Qt registered (font files do
-not always advertise the family name you expect).
+Call :func:`load_app_fonts` once, after the ``QApplication`` exists but before the
+stylesheet is applied. It returns the map of logical role -> QSS family stack.
 """
 
 from __future__ import annotations
@@ -19,23 +14,21 @@ import re
 
 from PySide6.QtGui import QFontDatabase
 
-from utils.styles import F_UI as UI_STACK
-
 _FONT_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "fonts"
 )
 
-# role -> (filename, expected family, fallback stack used if the file is missing)
-# "Segoe UI Symbol" is kept in every stack so Qt's per-glyph fallback can render
-# the UI's chevrons/arrows/anvil (‹ › → ⚒ ✓ ♻ ⚒) that the display faces lack;
-# "Malgun Gothic" follows so CJK text (Korean Windows) renders cleanly instead of
-# falling into whatever Qt picks last.
+# "System font" in Setup: every role uses the Windows interface face.
+UI_STACK = '"Segoe UI", "Malgun Gothic", "Segoe UI Symbol", sans-serif'
+
+# role -> (files, family name, fallback stack)
+# "Segoe UI Symbol" is kept in every stack so Qt's per-glyph fallback can render the
+# UI's arrows and check marks; "Malgun Gothic" follows so CJK text (Korean Windows)
+# renders cleanly instead of falling into whatever Qt picks last.
 _SYM = '"Segoe UI Symbol", "Malgun Gothic"'
 _FONTS = {
-    "display": ("PirataOne-Regular.ttf", "Pirata One", f'"Times New Roman", {_SYM}, serif'),
-    "marker": ("PermanentMarker-Regular.ttf", "Permanent Marker", f'"Comic Sans MS", {_SYM}, cursive'),
-    "type": ("SpecialElite-Regular.ttf", "Special Elite", f'"Courier New", {_SYM}, monospace'),
-    "body": ("CrimsonPro-Variable.ttf", "Crimson Pro", f'Georgia, {_SYM}, serif'),
+    "display": (("averia-serif-libre-bold.ttf",), "Averia Serif Libre", f'"Segoe UI", {_SYM}, serif'),
+    "body": (("figtree-regular.ttf", "figtree-bold.ttf"), "Figtree", f'"Segoe UI", {_SYM}, sans-serif'),
 }
 
 # Populated by load_app_fonts(); role -> a ready-to-use QSS font-family stack.
@@ -48,19 +41,11 @@ def load_app_fonts() -> dict[str, str]:
     Idempotent: safe to call more than once (Qt de-dupes by content).
     """
     FAMILIES.clear()
-    for role, (filename, expected, fallback) in _FONTS.items():
-        path = os.path.join(_FONT_DIR, filename)
-        resolved = None
-        if os.path.exists(path):
-            font_id = QFontDatabase.addApplicationFont(path)
-            if font_id != -1:
-                fams = QFontDatabase.applicationFontFamilies(font_id)
-                if fams:
-                    resolved = fams[0]
-        primary = resolved or expected
-        FAMILIES[role] = f'"{primary}", {fallback}'
+    for role, (filenames, name, fallback) in _FONTS.items():
+        for filename in filenames:
+            QFontDatabase.addApplicationFont(os.path.join(_FONT_DIR, filename))
+        FAMILIES[role] = f'"{name}", {fallback}'
     return FAMILIES
-
 
 
 # The role -> stack map currently IN EFFECT after mode resolution. Updated by
@@ -104,7 +89,7 @@ def apply_app_font(app=None) -> dict[str, str]:
 
 
 def family(role: str) -> str:
-    """QSS font-family stack for a role ('display'/'marker'/'type'/'body')."""
+    """QSS font-family stack for a role ('display'/'body')."""
     stack = ACTIVE_FAMILIES.get(role) or FAMILIES.get(role)
     return stack or "sans-serif"
 

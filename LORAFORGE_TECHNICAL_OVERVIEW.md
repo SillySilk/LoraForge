@@ -116,7 +116,6 @@ LoRA Forge/
 
 - `bootstrap.py` — builds the `.venv` and installs the full stack.
 - `joycaption_run.py` — JoyCaption captioning; writes `.nl` sidecars.
-- `gen_assets.py` — procedurally generates the UI art (Pillow), idempotent.
 
 ### `ui/` (the views)
 

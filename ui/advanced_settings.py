@@ -12,8 +12,9 @@ from PySide6.QtWidgets import (
 )
 
 from core import config_overrides
+from utils.styles import PEACH
 
-_GOLD = QColor("#d4af37")
+_CHANGED = QColor(PEACH)
 _ADDED = "(added)"
 _SETTING, _VALUE, _PRESET = range(3)
 
@@ -164,7 +165,7 @@ class AdvancedSettingsPanel(QWidget):
             font = item.font()
             font.setBold(changed)
             item.setFont(font)
-            item.setForeground(QBrush(_GOLD) if changed else QBrush())
+            item.setForeground(QBrush(_CHANGED) if changed else QBrush())
             if changed:
                 item.setToolTip("Changed from the preset")
             elif not config_overrides.is_locked(self._path(r), self._locked):

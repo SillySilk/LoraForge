@@ -50,7 +50,7 @@ def test_dataset_tab_builds_process_panel():
     assert t._hsplit.count() == 1          # gallery only — caption panel relocated to Home
     assert t.caption_controls() is t._caption_side_panel
     assert t._vsplit.count() == 2          # content + log
-    assert t._process_btn.text().startswith("📝")
+    assert t._process_btn.text() == "Run captioning"
     # Validate names stays on the Dataset tab as the lone fine-tune control.
     assert hasattr(t, "_validate_names_btn")
     captured = []
@@ -62,7 +62,7 @@ def test_dataset_tab_builds_process_panel():
 def test_refresh_step_status_no_folder():
     t = DatasetTab()
     t._refresh_step_status()
-    assert t._step1_status.text() == "— not run"
+    assert t._step1_status.text() == "not run"
 
 
 def test_process_steps_and_phase_text():

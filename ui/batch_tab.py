@@ -19,14 +19,15 @@ from PySide6.QtWidgets import (
 from core import models
 from core.batch import BatchRunner, save_queue, load_queue, RUNNING, DONE, FAILED, TRAINING
 from core.batch_status import StatusWriter, default_status_path
+from utils.styles import PEACH, QUIET, ROSE, TEAL, icon
 
 QUEUE_PATH = str(Path(__file__).resolve().parents[1] / "batch_queue.json")
 
 _STATUS_COLOR = {
-    "queued": "#8a8a93",
-    RUNNING: "#f4d160",
-    DONE: "#d4af37",
-    FAILED: "#d9534f",
+    "queued": QUIET,
+    RUNNING: PEACH,
+    DONE: TEAL,
+    FAILED: ROSE,
 }
 
 
@@ -88,10 +89,6 @@ class BatchTab(QWidget):
         layout.setContentsMargins(16, 16, 16, 12)
         layout.setSpacing(10)
 
-        title = QLabel("The Line")
-        title.setObjectName("af_screen_title")
-        layout.addWidget(title)
-
         self._summary_label = QLabel("")
         self._summary_label.setObjectName("af_eyebrow_mute")
         layout.addWidget(self._summary_label)
@@ -109,11 +106,11 @@ class BatchTab(QWidget):
         layout.addWidget(self._queue_scroll, 1)
 
         footer = QHBoxLayout()
-        foot = QLabel("Queue saved — survives a restart. Runs process top to bottom.")
+        foot = QLabel("Runs go from top to bottom. The queue is kept if you close the app.")
         foot.setObjectName("af_eyebrow_mute")
         footer.addWidget(foot)
         footer.addStretch()
-        clear_btn = QPushButton("Clear Queue")
+        clear_btn = QPushButton("Clear queue")
         clear_btn.setObjectName("btn_danger")
         clear_btn.clicked.connect(self._clear)
         footer.addWidget(clear_btn)
@@ -121,15 +118,15 @@ class BatchTab(QWidget):
 
         # Run controls
         run_row = QHBoxLayout()
-        self._start_btn = QPushButton("▶  Start Batch")
+        self._start_btn = QPushButton("Start batch")
         self._start_btn.setObjectName("btn_start")
         self._start_btn.clicked.connect(lambda: self._start())
-        self._restart_btn = QPushButton("↻  Restart from Top")
+        self._restart_btn = QPushButton("Restart from top")
         self._restart_btn.setObjectName("af_btn_ghost")
         self._restart_btn.setToolTip(
             "Re-run every queued set from the top, including ones already DONE")
         self._restart_btn.clicked.connect(self._restart)
-        self._stop_btn = QPushButton("■  Stop Batch")
+        self._stop_btn = QPushButton("Stop batch")
         self._stop_btn.setObjectName("btn_stop")
         self._stop_btn.setEnabled(False)
         self._stop_btn.clicked.connect(self._stop)
@@ -137,7 +134,7 @@ class BatchTab(QWidget):
         run_row.addWidget(self._restart_btn)
         run_row.addWidget(self._stop_btn)
         self._overall_label = QLabel("")
-        self._overall_label.setStyleSheet("color: #8a8a93; font-size: 12px;")
+        self._overall_label.setObjectName("label_field")
         run_row.addWidget(self._overall_label)
         run_row.addStretch()
         layout.addLayout(run_row)
@@ -146,9 +143,6 @@ class BatchTab(QWidget):
         self._log.setReadOnly(True)
         self._log.setObjectName("log_output")
         self._log.setFixedHeight(140)
-        self._log.setStyleSheet("font-family: Consolas, monospace; font-size: 12px; "
-                                "background-color: #0c0b0a; color: #c6c6ce; "
-                                "border: 1px solid #2a2a1e; border-radius: 5px;")
         layout.addWidget(self._log)
 
     def _refresh_queue(self):
@@ -158,9 +152,8 @@ class BatchTab(QWidget):
             if w is not None:
                 w.deleteLater()
         if not self._runs:
-            empty = QLabel("The line's empty. Add a set to get forging (Home → Add to Batch).")
+            empty = QLabel("Nothing queued yet. On Home, choose Add to batch to line up a set.")
             empty.setObjectName("af_marker")
-            empty.setAlignment(Qt.AlignCenter)
             self._queue_layout.addWidget(empty)
         else:
             for i, r in enumerate(self._runs):
@@ -170,10 +163,10 @@ class BatchTab(QWidget):
         running = sum(1 for r in self._runs if r.status == RUNNING)
         queued = total - done - running
         self._summary_label.setText(
-            f"{total} in line · {done} done · {running} running · {queued} queued")
+            f"{total} in the queue · {done} done · {running} running · {queued} queued")
 
     def _make_run_row(self, i: int, r) -> QFrame:
-        color = _STATUS_COLOR.get(r.status, "#8a8a93")
+        color = _STATUS_COLOR.get(r.status, QUIET)
         card = QFrame()
         card.setObjectName("af_card")
         row = QHBoxLayout(card)
@@ -181,13 +174,10 @@ class BatchTab(QWidget):
         row.setSpacing(12)
         pos = QLabel(str(i + 1))
         pos.setObjectName("af_eyebrow_mute")
-        pos.setFixedWidth(18)
+        pos.setFixedWidth(22)
         row.addWidget(pos)
-        dot = QLabel("●")
-        dot.setStyleSheet(f"color:{color}; font-size:12px;")
-        row.addWidget(dot)
         name = QLabel(r.lora_name)
-        name.setObjectName("af_display_gold")
+        name.setObjectName("label_heading")
         row.addWidget(name)
         preset = models.MODELS.get(r.model)
         steps = "Auto steps" if r.target_steps == 0 else f"{r.target_steps} steps"
@@ -196,25 +186,22 @@ class BatchTab(QWidget):
         chips.setObjectName("af_eyebrow_mute")
         row.addWidget(chips)
         row.addStretch()
-        pill = QLabel(r.status.upper())
-        pill.setStyleSheet(
-            f"color:{color}; border:1px solid {color}; border-radius:9px; "
-            "padding:2px 10px; font-size:10px; font-weight:700;")
+        pill = QLabel(r.status.capitalize())
+        pill.setStyleSheet(f"color: {color}; font-weight: 700;")
         row.addWidget(pill)
         if i == self._phase_idx and self._phase_text:
-            phase_pill = QLabel(self._phase_text.upper())
-            phase_pill.setStyleSheet(
-                "color:#f4d160; border:1px solid #f4d160; border-radius:9px; "
-                "padding:2px 10px; font-size:10px; font-weight:700; margin-left:4px;")
+            phase_pill = QLabel(self._phase_text)
+            phase_pill.setObjectName("step_status")
             row.addWidget(phase_pill)
-        for text, tip, slot in (
-            ("↑", "Move up — run earlier", lambda _c=False, idx=i: self._move_up(idx)),
-            ("↓", "Move down — run later", lambda _c=False, idx=i: self._move_down(idx)),
-            ("✕", "Remove from the line", lambda _c=False, idx=i: self._remove(idx)),
+        for name, tip, slot in (
+            ("up", "Move up — run earlier", lambda _c=False, idx=i: self._move_up(idx)),
+            ("down", "Move down — run later", lambda _c=False, idx=i: self._move_down(idx)),
+            ("close", "Remove from the queue", lambda _c=False, idx=i: self._remove(idx)),
         ):
-            b = QPushButton(text)
+            b = QPushButton()
+            b.setIcon(icon(name))
             b.setObjectName("af_icon_btn")
-            b.setFixedSize(26, 26)
+            b.setFixedSize(32, 32)
             b.setToolTip(tip)
             b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(slot)
@@ -255,7 +242,7 @@ class BatchTab(QWidget):
     def _clear(self):
         if self._guard_running():
             return
-        if self._runs and QMessageBox.question(self, "Clear Queue", "Remove all queued runs?") == QMessageBox.Yes:
+        if self._runs and QMessageBox.question(self, "Clear queue", "Remove all queued runs?") == QMessageBox.Yes:
             self._runs.clear()
             self._persist(); self._refresh_queue()
 
@@ -291,7 +278,7 @@ class BatchTab(QWidget):
             else:
                 QMessageBox.information(
                     self, "Nothing to Run",
-                    "Every run in the queue is done. Use ↻ Restart from Top to run them again.")
+                    "Every run in the queue is done. Use Restart from top to run them again.")
             return
         if ask_about_captions and not self._resolve_conflicts(pending):
             return

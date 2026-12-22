@@ -3,7 +3,6 @@ import re
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, QSize, Qt, Signal, QTimer, QProcess, QProcessEnvironment
-from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -46,6 +45,7 @@ from core.trainer import (
 from core.settings import AppSettings
 from ui.forge_modal import ForgeModal
 from utils.proc import apply_no_window
+from utils.styles import icon
 
 # Shared QSettings ids (single source of truth in core.settings).
 from core.settings import SETTINGS_ORG, SETTINGS_APP  # noqa: E402
@@ -220,11 +220,6 @@ class SetupTab(QWidget):
         layout.setContentsMargins(30, 24, 30, 24)
         layout.setSpacing(20)
 
-        title = QLabel("Environment Setup")
-        title.setObjectName("label_section")
-        title.setStyleSheet("font-size: 18px; font-weight: 700; color: #d4af37;")
-        layout.addWidget(title)
-
         # sd-scripts group
         sd_group = QGroupBox("Kohya sd-scripts")
         sd_layout = QVBoxLayout(sd_group)
@@ -291,12 +286,12 @@ class SetupTab(QWidget):
         scan_row.addWidget(scan_browse)
         model_layout.addLayout(scan_row)
 
-        autodetect_btn = QPushButton("🔍 Auto-detect models")
+        autodetect_btn = QPushButton("Auto-detect models")
         autodetect_btn.clicked.connect(self._auto_detect_models)
         model_layout.addWidget(autodetect_btn)
         self._autodetect_label = QLabel("")
         self._autodetect_label.setWordWrap(True)
-        self._autodetect_label.setStyleSheet("font-size: 11px; color: #8a8a93;")
+        self._autodetect_label.setObjectName("label_field")
         model_layout.addWidget(self._autodetect_label)
         layout.addWidget(model_group)
 
@@ -335,12 +330,12 @@ class SetupTab(QWidget):
         moss_layout.addWidget(QLabel("MOSS VAE (FLUX.2):"))
         moss_layout.addLayout(moss_vae_row)
 
-        moss_detect_btn = QPushButton("🔍 Auto-detect MOSS files")
+        moss_detect_btn = QPushButton("Auto-detect MOSS files")
         moss_detect_btn.clicked.connect(self._auto_detect_moss)
         moss_layout.addWidget(moss_detect_btn)
         self._moss_detect_label = QLabel("")
         self._moss_detect_label.setWordWrap(True)
-        self._moss_detect_label.setStyleSheet("font-size: 11px; color: #8a8a93;")
+        self._moss_detect_label.setObjectName("label_field")
         moss_layout.addWidget(self._moss_detect_label)
         layout.addWidget(moss_group)
 
@@ -360,7 +355,7 @@ class SetupTab(QWidget):
         torch_btn_row = QHBoxLayout()
         check_torch_btn = QPushButton("Check PyTorch Version")
         check_torch_btn.clicked.connect(self._check_torch_version)
-        self._upgrade_torch_btn = QPushButton("⬆ Upgrade PyTorch (auto-picks CUDA build)")
+        self._upgrade_torch_btn = QPushButton("Upgrade PyTorch (auto-picks CUDA build)")
         self._upgrade_torch_btn.clicked.connect(self._upgrade_torch)
         torch_btn_row.addWidget(check_torch_btn)
         torch_btn_row.addWidget(self._upgrade_torch_btn)
@@ -404,7 +399,7 @@ class SetupTab(QWidget):
         libuv_btn_row = QHBoxLayout()
         self._clear_libuv_btn = QPushButton("Clear USE_LIBUV from Windows")
         self._clear_libuv_btn.clicked.connect(self._clear_libuv_from_windows)
-        self._reset_env_btn = QPushButton("🔄 Reset Training Environment")
+        self._reset_env_btn = QPushButton("Reset Training Environment")
         self._reset_env_btn.clicked.connect(self._reset_training_environment)
         libuv_btn_row.addWidget(self._clear_libuv_btn)
         libuv_btn_row.addWidget(self._reset_env_btn)
@@ -451,14 +446,13 @@ class SetupTab(QWidget):
             grp.setParent(self)
             grp.setVisible(False)
         fine_label = QLabel("Fine Tuning")
-        fine_label.setObjectName("af_screen_eyebrow")
+        fine_label.setObjectName("label_heading")
         layout.addWidget(fine_label)
         fine_row = QHBoxLayout()
         fine_row.setSpacing(10)
-        for text, opener in [("⚙  App Defaults", self._open_defaults_modal),
-                             ("⚙  Advanced Training", self._open_advanced_modal),
-                             ("🎛  Training Presets", self._open_presets_settings_modal),
-                             ("📖  Setup Guide", self._show_install_dialog)]:
+        for text, opener in [("App Defaults", self._open_defaults_modal),
+                             ("Advanced Training", self._open_advanced_modal),
+                             ("Training Presets", self._open_presets_settings_modal)]:
             b = QPushButton(text)
             b.setObjectName("af_btn_ghost")
             b.setMinimumHeight(40)
@@ -469,10 +463,10 @@ class SetupTab(QWidget):
 
         # Buttons row
         btn_row = QHBoxLayout()
-        verify_btn = QPushButton("✔ Verify Environment")
+        verify_btn = QPushButton("Verify Environment")
         verify_btn.setObjectName("btn_primary")
         verify_btn.clicked.connect(self._verify_environment)
-        install_btn = QPushButton("ℹ Setup Instructions")
+        install_btn = QPushButton("Setup instructions")
         install_btn.clicked.connect(self._show_install_dialog)
         # No explicit Save button: settings auto-save (1s debounce) on every edit via
         # _on_text_changed → _save_timer → _save_settings. A second "save" was confusing
@@ -572,7 +566,6 @@ class SetupTab(QWidget):
         dot.setObjectName("label_status_unknown")
         dot.setFixedWidth(24)
         dot.setAlignment(Qt.AlignCenter)
-        dot.setStyleSheet("color: #6a6a72; font-size: 18px;")
         return dot
 
     def _make_file_row(self, placeholder: str, browse_slot):
@@ -859,7 +852,7 @@ class SetupTab(QWidget):
         spec, index, label = torch_upgrade_plan(
             gpu_check.is_rtx_50_series(gpu_check.gpu_name()))
         self._torch_log.append(
-            f"\n⬆ Upgrading PyTorch ({label}). This downloads ~2.5GB and may take several minutes…")
+            f"\nUpgrading PyTorch ({label}). This downloads ~2.5GB and may take several minutes…")
         self._upgrade_torch_btn.setEnabled(False)
         self._torch_process = QProcess(self)
         apply_no_window(self._torch_process)  # no console window pop-up on Windows
@@ -885,10 +878,10 @@ class SetupTab(QWidget):
     def _on_torch_finished(self, exit_code, _status):
         self._upgrade_torch_btn.setEnabled(True)
         if exit_code == 0:
-            self._torch_log.append("✔ PyTorch upgrade finished. Re-checking version…")
+            self._torch_log.append("PyTorch upgrade finished. Re-checking version…")
             self._check_torch_version()   # keeps the remembered version honest
         else:
-            self._torch_log.append(f"✘ Upgrade failed (exit code {exit_code}).")
+            self._torch_log.append(f"Upgrade failed (exit code {exit_code}).")
 
     # ------------------------------------------------------------------
     # Verify / status
@@ -915,11 +908,11 @@ class SetupTab(QWidget):
 
         valid, msg = self.is_environment_valid()
         if valid:
-            self._verify_label.setText(f"✔ {msg}")
-            self._verify_label.setStyleSheet("color: #d4af37; font-weight: 600;")
+            self._verify_label.setText(f"{msg}")
+            self._mark(self._verify_label, "label_good")
         else:
-            self._verify_label.setText(f"✘ {msg}")
-            self._verify_label.setStyleSheet("color: #d9534f; font-weight: 600;")
+            self._verify_label.setText(f"{msg}")
+            self._mark(self._verify_label, "label_bad")
         self._save_settings()
 
     def _check_output(self):
@@ -934,13 +927,15 @@ class SetupTab(QWidget):
             self._set_status(self._output_status, False, True)
 
     @staticmethod
-    def _set_status(label: QLabel, ok: bool, has_value: bool):
-        if not has_value:
-            label.setStyleSheet("color: #6a6a72; font-size: 18px;")
-        elif ok:
-            label.setStyleSheet("color: #d4af37; font-size: 18px;")
-        else:
-            label.setStyleSheet("color: #d9534f; font-size: 18px;")
+    def _mark(label: QLabel, role: str):
+        """Switch a label to another text role from the stylesheet."""
+        label.setObjectName(role)
+        label.style().unpolish(label)
+        label.style().polish(label)
+
+    def _set_status(self, label: QLabel, ok: bool, has_value: bool):
+        self._mark(label, "label_status_unknown" if not has_value else
+                   "label_status_ok" if ok else "label_status_err")
 
     # ------------------------------------------------------------------
     # Settings control center (Forge / Advanced / Defaults) — via AppSettings
@@ -969,11 +964,11 @@ class SetupTab(QWidget):
         from core import forge_api
         url = self._forge_url_edit.text().strip() or "http://127.0.0.1:7860"
         if forge_api.ping(url):
-            self._forge_status.setText("✔ Forge API reachable.")
-            self._forge_status.setStyleSheet("font-size: 11px; color: #d4af37;")
+            self._forge_status.setText("Forge API reachable.")
+            self._mark(self._forge_status, "label_good")
         else:
-            self._forge_status.setText("✘ Cannot reach Forge. Start it with --api enabled at this URL.")
-            self._forge_status.setStyleSheet("font-size: 11px; color: #d9534f;")
+            self._forge_status.setText("Cannot reach Forge. Start it with --api enabled at this URL.")
+            self._mark(self._forge_status, "label_bad")
 
     # ---- Fine-Tuning modals (host the stashed config groups) ----
     def _restash_setting(self, grp):
@@ -983,11 +978,11 @@ class SetupTab(QWidget):
 
     def _open_setting_modal(self, grp, title, subtitle):
         grp.setVisible(True)
-        modal = ForgeModal(self.window(), title=title, eyebrow="Fine Tuning",
+        modal = ForgeModal(self.window(), title=title,
                            subtitle=subtitle, max_width=600)
         modal.body.addWidget(grp)
         modal.closed.connect(lambda g=grp: self._restash_setting(g))
-        modal.add_footer_button("Done", primary=True).clicked.connect(modal.close_modal)
+        modal.add_footer_button("Done").clicked.connect(modal.close_modal)
         modal.open()
 
     def _open_defaults_modal(self):
@@ -1014,7 +1009,7 @@ class SetupTab(QWidget):
         v.setSpacing(8)
         hint = QLabel(
             "Built-ins (Person, Object / Concept, Style) are always available on the Home "
-            "PRESET picker. Add your own here for bigger configurations — larger network "
+            "preset picker. Add your own here for bigger configurations — larger network "
             "dim/alpha, longer runs, a fixed optimizer — and they appear in the same picker.")
         hint.setObjectName("label_field")
         hint.setWordWrap(True)
@@ -1023,12 +1018,11 @@ class SetupTab(QWidget):
         self._presets_list.setMinimumHeight(140)
         v.addWidget(self._presets_list)
         row = QHBoxLayout()
-        add_btn = QPushButton("➕ New Preset…")
+        add_btn = QPushButton("New Preset…")
         add_btn.clicked.connect(self._new_preset_dialog)
-        from utils.styles import asset_url
-        del_btn = QPushButton(" Delete selected")
-        del_btn.setIcon(QIcon(asset_url("trash.png")))
-        del_btn.setIconSize(QSize(14, 14))
+        del_btn = QPushButton("Delete selected")
+        del_btn.setIcon(icon("trash"))
+        del_btn.setIconSize(QSize(18, 18))
         del_btn.clicked.connect(self._delete_selected_preset)
         row.addWidget(add_btn)
         row.addWidget(del_btn)
@@ -1356,7 +1350,7 @@ class SetupTab(QWidget):
         v.addLayout(r3)
         self._forge_status = QLabel("")
         self._forge_status.setWordWrap(True)
-        self._forge_status.setStyleSheet("font-size: 11px; color: #8a8a93;")
+        self._forge_status.setObjectName("label_field")
         v.addWidget(self._forge_status)
         return g
 
@@ -1424,7 +1418,6 @@ class SetupTab(QWidget):
         v.addLayout(er)
         sep = QFrame()
         sep.setFrameShape(QFrame.HLine)
-        sep.setStyleSheet("color: #2a2a1e;")
         v.addWidget(sep)
         qr = QHBoxLayout()
         qr.addWidget(QLabel("Quality prefix:"))
@@ -1478,13 +1471,12 @@ class SetupTab(QWidget):
         r2.addWidget(self._def_order_combo)
         r2.addStretch()
         v.addLayout(r2)
-        # UI font — swaps the four decorative faces (headlines/nav/taglines/body)
-        # for readability in non-Latin locales. Functional text always stays on
-        # the system UI stack, so a bad pick is always recoverable here.
+        # UI font — swaps the two bundled faces (titles and body text), for
+        # readability in non-Latin locales. A bad pick is undone right here.
         r3 = QHBoxLayout()
         r3.addWidget(QLabel("UI font:"))
         self._font_mode_combo = QComboBox()
-        self._font_mode_combo.addItems(["Forge fonts (default)", "System font", "Custom…"])
+        self._font_mode_combo.addItems(["App fonts (default)", "System font", "Custom…"])
         r3.addWidget(self._font_mode_combo)
         self._font_family_combo = QFontComboBox()
         self._font_family_combo.setVisible(False)
@@ -1514,7 +1506,6 @@ class SetupTab(QWidget):
         # .txt is built (see core/caption_rules.py + core/dataset_manager.combine_caption).
         sep_rules = QFrame()
         sep_rules.setFrameShape(QFrame.HLine)
-        sep_rules.setStyleSheet("color: #2a2a1e;")
         v.addWidget(sep_rules)
         v.addWidget(QLabel("Caption find/replace rules:"))
         self._rules_table = QTableWidget(0, 2)
@@ -1734,7 +1725,7 @@ class SetupTab(QWidget):
         layout = QVBoxLayout(dlg)
         layout.setSpacing(12)
         title = QLabel("Manual Setup Instructions")
-        title.setStyleSheet("font-size: 15px; font-weight: 700; color: #d4af37;")
+        title.setObjectName("label_heading")
         layout.addWidget(title)
         instructions = QTextEdit()
         instructions.setReadOnly(True)

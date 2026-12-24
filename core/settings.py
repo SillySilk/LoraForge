@@ -79,6 +79,10 @@ DEFAULTS = {
     # Connections
     "forge_api_url": "http://127.0.0.1:7860",
     "forge_lora_dir": "",
+    # MOSS box captions: on/off, and a folder holding InsightFace's buffalo_l files when
+    # they aren't beside the MOSS models (core/face_match.py).
+    "box_captions": False,
+    "face_pack_dir": "",
     # On by default for every model: the finished LoRA is copied into forge_lora_dir.
     "forge_auto_deliver": True,
     # ComfyUI has no test-render API we can target (workflows vary), but a plain

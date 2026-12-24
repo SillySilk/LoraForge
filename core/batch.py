@@ -113,6 +113,9 @@ class RunDefinition:
     # Characters already in the set trained with extra weight (core/added_sets.py).
     boosted: list = field(default_factory=list)
     character_token: str = ""
+    # MOSS box captions (core/whos_who.py): the set also gets a layout per picture, with
+    # each named person in their own box, and trains on both captions.
+    box_captions: bool = False
     # Runtime
     status: str = QUEUED
 
@@ -132,6 +135,9 @@ class RunDefinition:
         known = {f for f in cls.__dataclass_fields__}
         return cls(**{k: v for k, v in d.items() if k in known})
 
+    def uses_boxes(self) -> bool:
+        return bool(self.box_captions) and self.model == "moss"
+
     def to_caption_job(self, sdscripts_path: str, characters_file: str, policy: str):
         """The CaptionJob this queued run should caption with — built from the run's own
         snapshot, never from whatever sits in the live UI when the batch reaches it."""
@@ -141,6 +147,8 @@ class RunDefinition:
         # A caption-style comparison writes both sidecars whatever its own style, so
         # the other run of the pair can build its .txt from the same prose and tags.
         chain = chain_for_style("prose+tags" if self.compare_group else style)
+        if self.uses_boxes():
+            chain.append("layout")
         return CaptionJob(
             dataset_folder=self.dataset_folder, sdscripts_path=sdscripts_path,
             trigger=self.trigger_word, prefix=self.quality_prefix,
@@ -332,7 +340,13 @@ class BatchRunner(QObject):
         try:
             state = cp.scan(run.dataset_folder)
             self._rebuild_if_style_changed(run, state, policy)
-            if not cp.images_for(state, policy):
+            from core import whos_who
+            if run.uses_boxes():
+                problem = whos_who.problem(run.dataset_folder, run.subject_type)
+                if problem:
+                    raise ValueError(problem)
+            if not cp.images_for(state, policy) and not (
+                    run.uses_boxes() and whos_who.layout_jobs(run.dataset_folder)):
                 return self._start_training(run)
             self.run_phase.emit(self._idx, CAPTIONING)
             job = run.to_caption_job(
@@ -530,7 +544,11 @@ class BatchRunner(QObject):
                 overrides=run.config_overrides,
                 model=run.model,
                 memory_flags=memory_flags,
+                box_captions=run.uses_boxes(),
             )
+            if run.uses_boxes():
+                from core import moss_captions
+                self.log_line.emit(f"[Batch] {moss_captions.write_for_run(cfg)}")
         except Exception as e:
             self._mark_failed(f"config generation failed for '{run.lora_name}': {e}")
             return False

@@ -753,3 +753,9 @@ def test_recheck_places_new_text_and_updates_a_moved_box():
         [_found(([500, 100, 900, 200], "OPEN"))], {"OPEN": "OPEN"}), log=lambda m: None)
     item = out["items"][0]
     assert item["caption"] == "Mine. " + ml.placement(item["bbox"], 1280, 1280)
+
+
+def test_numbered_find_labels_are_not_repeated_in_the_caption():
+    small = [({"label": "object", "name": n}, [0, 0, 30, 30]) for n in ("Picture1", "Picture2")]
+    kept, names = ml.thin_objects(small, 1280, 960)
+    assert kept == [] and names == ["Picture"]

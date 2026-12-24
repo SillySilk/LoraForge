@@ -1,0 +1,327 @@
+"""Who's who for a whole photo set: name each person in a few photos, check the rest.
+
+Opened from Home's Caption pillar for MOSS runs, and holds the box-captions switch. The
+faces are found on a worker thread; each answer re-matches every other face at once
+(core/whos_who.py) and is saved straight away, so closing loses nothing.
+"""
+from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout,
+                               QLabel, QLineEdit, QProgressBar, QPushButton, QScrollArea,
+                               QVBoxLayout, QWidget)
+
+from core import whos_who as ww
+from core.face_match import FaceFinder, FaceModelError
+
+THUMB = 132
+COLUMNS = 5
+_SOMEONE_ELSE = "Someone else"
+_CHOOSE = "Who is this?"
+_HOW = {ww.YOU: "you named", ww.FROM_FILE: "from the file name", ww.MATCHED: "matched",
+        ww.UNSURE: "needs you", ww.STRANGE: "someone else"}
+
+
+class _Combo(QComboBox):
+    """Scrolling the grid must not change an answer under the pointer."""
+
+    def wheelEvent(self, event):
+        event.ignore()
+
+
+def _thumb(image, box) -> QImage:
+    """A square cut round the face with some of its surroundings, or the whole picture."""
+    if box:
+        x1, y1, x2, y2 = box
+        half = max(x2 - x1, y2 - y1) * 0.9
+        cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+        image = image.crop((int(max(0, cx - half)), int(max(0, cy - half)),
+                            int(min(image.width, cx + half)), int(min(image.height, cy + half))))
+    image = image.convert("RGB")
+    image.thumbnail((THUMB, THUMB))
+    return QImage(image.tobytes(), image.width, image.height, 3 * image.width,
+                  QImage.Format_RGB888).copy()
+
+
+class _Scan(QThread):
+    progress = Signal(int, int)
+    thumbs = Signal(str, str, list)     # picture id, path, one QImage per face (or the whole)
+    failed = Signal(str)
+
+    def __init__(self, folder: str, pack: str, parent=None):
+        super().__init__(parent)
+        self._folder, self._pack = folder, pack
+
+    def run(self):
+        from PIL import Image
+        try:
+            data = ww.scan(self._folder, FaceFinder(self._pack),
+                           tick=lambda n, total, _p: self.progress.emit(n, total),
+                           stop=self.isInterruptionRequested)
+            for path in ww.pictures(self._folder):
+                if self.isInterruptionRequested():
+                    return
+                pid = ww.picture_id(path)
+                with Image.open(path) as im:
+                    im = im.convert("RGB")
+                    boxes = [f["box"] for f in data["pictures"][pid]["faces"]] or [None]
+                    self.thumbs.emit(pid, path, [_thumb(im, b) for b in boxes])
+        except (FaceModelError, OSError, ValueError) as e:
+            self.failed.emit(str(e))
+
+
+class _Tile(QFrame):
+    answered = Signal()
+
+    def __init__(self, pid: str, index, path: str, image: QImage):
+        super().__init__()
+        self.pid, self.index = pid, index      # index None = the picture has no usable face
+        self.setObjectName("af_card")
+        col = QVBoxLayout(self)
+        col.setContentsMargins(8, 8, 8, 8)
+        col.setSpacing(4)
+        picture = QLabel()
+        picture.setPixmap(QPixmap.fromImage(image))
+        picture.setAlignment(Qt.AlignCenter)
+        picture.setMinimumHeight(THUMB)
+        picture.setToolTip(path)
+        self._combo = _Combo()
+        self._combo.setMinimumWidth(THUMB + 10)
+        self._combo.activated.connect(lambda _i: self.answered.emit())
+        self._note = QLabel()
+        self._note.setObjectName("af_eyebrow_mute")
+        for w in (picture, self._combo, self._note):
+            col.addWidget(w)
+
+    def show_answer(self, names: list, name, how: str):
+        """`name` None = nobody said yet."""
+        self._combo.clear()
+        self._combo.addItem(_CHOOSE, None)
+        for n in names:
+            self._combo.addItem(n, n)
+        self._combo.addItem(_SOMEONE_ELSE, ww.NOBODY)
+        self._combo.setCurrentIndex(max(0, self._combo.findData(name)) if name is not None else 0)
+        self._note.setText(_HOW[how] + ("" if self.index is not None else ", no face seen"))
+
+    def answer(self):
+        return self._combo.currentData()
+
+
+class WhosWhoDialog(QDialog):
+    boxes_toggled = Signal(bool)
+
+    def __init__(self, folder: str, pack: str, boxes_on: bool, trigger: str = "", parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Who's who")
+        self.resize(960, 760)
+        self._folder, self._trigger = folder, trigger.strip()
+        self._data = ww.load(folder)
+        self._tiles, self._waiting = [], set()
+
+        self._switch = QCheckBox("Box captions: teach MOSS who is where in each picture")
+        self._switch.setChecked(boxes_on)
+        self._switch.toggled.connect(self.boxes_toggled)
+        about = QLabel("Name each person in a few photos and the rest are matched by face. "
+                       "Anyone left unnamed is described from the picture, never guessed. "
+                       "Boxes are made after the normal captions, which stay as they are.")
+        about.setObjectName("af_marker")
+        about.setWordWrap(True)
+
+        self._people = QVBoxLayout()
+        self._people.setSpacing(6)
+        add = QPushButton("Add a person")
+        add.clicked.connect(self._add_person)
+        self._warning = QLabel()
+        self._warning.setWordWrap(True)
+
+        self._status = QLabel("Looking for faces…")
+        self._bar = QProgressBar()
+        self._bar.setTextVisible(False)
+        self._only = QCheckBox("Only show what needs me")
+        self._only.setChecked(True)
+        self._only.toggled.connect(self._lay_out)
+        line = QHBoxLayout()
+        line.addWidget(self._status, 1)
+        line.addWidget(self._only)
+
+        host = QWidget()
+        self._grid = QGridLayout(host)
+        self._grid.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        self._grid.setSpacing(10)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidget(host)
+
+        done = QPushButton("Done")
+        done.setObjectName("btn_start")
+        done.clicked.connect(self.accept)
+        foot = QHBoxLayout()
+        foot.addWidget(add)
+        foot.addStretch()
+        foot.addWidget(done)
+
+        col = QVBoxLayout(self)
+        col.setContentsMargins(22, 18, 22, 18)
+        col.setSpacing(10)
+        col.addWidget(self._switch)
+        col.addWidget(about)
+        col.addLayout(self._people)
+        col.addWidget(self._warning)
+        col.addLayout(line)
+        col.addWidget(self._bar)
+        col.addWidget(scroll, 1)
+        col.addLayout(foot)
+        add.setAutoDefault(False)
+        done.setAutoDefault(False)
+
+        self._scan = _Scan(folder, pack, self)
+        self._scan.progress.connect(self._on_progress)
+        self._scan.thumbs.connect(self._on_thumbs)
+        self._scan.failed.connect(self._on_failed)
+        self._scan.finished.connect(self._on_scanned)
+        self._ready = False
+        self._scan.start()
+
+    # ---- the scan ----
+    def _on_progress(self, done: int, total: int):
+        self._bar.setRange(0, total)
+        self._bar.setValue(done)
+
+    def _on_thumbs(self, pid: str, path: str, images: list):
+        if not self._ready:              # the scan has saved; from here the screen owns the file
+            self._ready = True
+            self._data = ww.load(self._folder)
+            if not self._data["people"] and self._trigger:
+                self._data["people"].append({"name": self._trigger, "description": ""})
+            self._show_people()
+        faces = self._data["pictures"][pid]["faces"]
+        for i, image in enumerate(images):
+            tile = _Tile(pid, i if faces else None, path, image)
+            tile.answered.connect(lambda t=tile: self._on_answer(t))
+            self._tiles.append(tile)
+
+    def _on_failed(self, why: str):
+        self._status.setText(why)
+        self._bar.setVisible(False)
+
+    def _on_scanned(self):
+        self._bar.setVisible(False)
+        if self._ready:
+            self.refresh()
+
+    # ---- people ----
+    def _show_people(self):
+        while self._people.count():
+            row = self._people.takeAt(0).widget()
+            row.setParent(None)
+            row.deleteLater()
+        for person in self._data["people"]:
+            self._people.addWidget(self._person_row(person))
+
+    def _person_row(self, person: dict) -> QWidget:
+        row = QWidget()
+        h = QHBoxLayout(row)
+        h.setContentsMargins(0, 0, 0, 0)
+        name = QLineEdit(person["name"])
+        name.setPlaceholderText("Name (the word the LoRA learns)")
+        name.setMaximumWidth(230)
+        looks = QLineEdit(person.get("description", ""))
+        looks.setPlaceholderText("Description, if you want one in every caption (optional)")
+        gone = QPushButton("Remove")
+        gone.setAutoDefault(False)
+        name.editingFinished.connect(lambda: self._rename(person, name))
+        looks.editingFinished.connect(lambda: self._describe(person, looks.text()))
+        gone.clicked.connect(lambda: self._remove(person))
+        h.addWidget(name)
+        h.addWidget(looks, 1)
+        h.addWidget(gone)
+        return row
+
+    def _add_person(self):
+        if not self._ready:
+            return
+        taken, n = set(ww.person_names(self._data)), 1
+        while f"Person {n}" in taken:
+            n += 1
+        self._data["people"].append({"name": f"Person {n}", "description": ""})
+        self._show_people()
+        self.refresh()
+        edit = self._people.itemAt(self._people.count() - 1).widget().findChild(QLineEdit)
+        edit.setFocus()
+        edit.selectAll()
+
+    def _rename(self, person: dict, edit: QLineEdit):
+        new = " ".join(edit.text().split())
+        if new == person["name"]:
+            return
+        if not new or new in ww.person_names(self._data):
+            edit.setText(person["name"])
+            return
+        ww.rename_person(self._data, person["name"], new)
+        self.refresh()
+
+    def _describe(self, person: dict, text: str):
+        if text.strip() != person.get("description", ""):
+            person["description"] = text.strip()
+            ww.save(self._folder, self._data)
+
+    def _remove(self, person: dict):
+        ww.remove_person(self._data, person["name"])
+        self._show_people()
+        self.refresh()
+
+    # ---- faces ----
+    def _on_answer(self, tile: _Tile):
+        pic = self._data["pictures"][tile.pid]
+        if tile.index is None:
+            pic["whole"] = tile.answer()
+        else:
+            pic["faces"][tile.index]["name"] = tile.answer()
+        self.refresh()
+
+    def refresh(self):
+        """Save, match everyone again and show the answers."""
+        ww.save(self._folder, self._data)
+        answers, names = ww.resolve(self._data), ww.person_names(self._data)
+        self._waiting = set()
+        for t in self._tiles:
+            pic = self._data["pictures"][t.pid]
+            if t.index is not None:
+                a = answers[t.pid][t.index]
+                name, how = (None if a.how == ww.UNSURE else a.name), a.how
+            else:
+                name, how = pic.get("whole"), ww.YOU
+                listed = [n for n in (pic.get("file") or {}).get("people", ()) if n in names]
+                if name is None:
+                    name = listed[0] if len(listed) == 1 else None
+                    how = ww.FROM_FILE if listed else ww.UNSURE
+            if how == ww.UNSURE:
+                self._waiting.add(t)
+            t.show_answer(names, name, how)
+        n = ww.summary(self._data, answers)
+        self._status.setText(f"{n['named']} named across {n['pictures']} pictures. "
+                             + (f"{len(self._waiting)} need you." if self._waiting
+                                else "Nothing needs you."))
+        lost = self._trigger and names and self._trigger.lower() not in (x.lower() for x in names)
+        self._warning.setText(
+            f"Nobody here is called {self._trigger}, this LoRA's trigger word." if lost
+            and len(names) == 1 else "")
+        self._warning.setVisible(bool(self._warning.text()))
+        self._lay_out()
+
+    def _lay_out(self):
+        while self._grid.count():
+            self._grid.takeAt(0)
+        shown = 0
+        for t in self._tiles:
+            show = not self._only.isChecked() or t in self._waiting
+            t.setVisible(False)
+            if show:
+                self._grid.addWidget(t, shown // COLUMNS, shown % COLUMNS)
+                t.setVisible(True)
+                shown += 1
+
+    def done(self, result):
+        self._scan.requestInterruption()
+        self._scan.wait()
+        super().done(result)

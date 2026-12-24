@@ -16,7 +16,7 @@ import shutil
 from dataclasses import replace
 from pathlib import Path
 
-from core import characters
+from core import characters, whos_who
 from core.dataset_manager import SUPPORTED_EXTENSIONS
 from core.paths import run_output_dir, sanitize_name
 
@@ -99,6 +99,9 @@ def plan(main_run, data, names, steps: int | None = DEFAULT_STEPS):
             shipped_epoch=0,
             character_source=source,
             character_token=token,
+            # A character's own folder can only train on boxes once its faces are named.
+            box_captions=main_run.box_captions
+            and (bool(source) or not whos_who.problem(dataset)),
             status="queued",
             **person,
         ))
@@ -130,6 +133,12 @@ def build_folder(run) -> int:
         shutil.copy2(Path(source) / n, dest / n)
         txt = Path(n).with_suffix(".txt").name
         shutil.copy2(Path(source) / txt, dest / txt)
+        # MOSS box captions go by the picture's content, so they fit the copy as they are.
+        boxes = whos_who.layout_path(source, whos_who.picture_id(Path(source) / n))
+        if boxes.is_file():
+            kept = whos_who.layout_path(str(dest), boxes.stem)
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(boxes, kept)
     return len(solo)
 
 

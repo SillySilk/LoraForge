@@ -7,7 +7,8 @@ This turns one such line into a ProgressTick; anything else returns None.
 import re
 from dataclasses import dataclass
 
-_PHASES = {"tagger": "Tag", "describe": "Describe", "joycaption": "Describe"}
+_PHASES = {"tagger": "Tag", "describe": "Describe", "joycaption": "Describe",
+           "boxes": "Boxes"}
 _PREFIX_RE = re.compile(r"^\[(\w+)\]")
 # (n/N) then the filename up to the first colon (Windows filenames can't contain ':')
 _PROG_RE = re.compile(r"\((\d+)\s*/\s*(\d+)\)\s+(.+?):")

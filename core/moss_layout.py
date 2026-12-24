@@ -386,7 +386,9 @@ def thin_objects(boxed: list, width: int, height: int):
     objects.sort(key=lambda eb: _area(eb[1]), reverse=True)
     dropped += objects[MAX_OBJECTS:]
     gone = set(id(eb) for eb in dropped)
-    names = list(dict.fromkeys(eb[0]["name"] for eb in dropped))
+    # "Picture1, Picture2" are the find pass's own labels; the caption should say "Picture".
+    names = list(dict.fromkeys(re.sub(r"(?<=[^\W\d])\d+$", "", eb[0]["name"].strip())
+                               for eb in dropped))
     return [eb for eb in boxed if id(eb) not in gone], names
 
 

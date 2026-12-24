@@ -115,6 +115,7 @@ def generate_configs(
     overrides: dict = None,
     model: str = "anima",
     memory_flags: dict = None,
+    box_captions: bool = False,
 ) -> tuple:
     """
     Generate the main Anima training TOML config and the dataset TOML config.
@@ -138,6 +139,7 @@ def generate_configs(
                     batch size, network module, text-encoder key and timestep args.
         memory_flags: extra training-block keys (e.g. convrot_int8, block-swap flags),
                     written after the low-VRAM knobs.
+        box_captions: MOSS only: train on the `.moss` files (core/moss_captions.py).
 
     Returns (main_config_path, dataset_config_path). Raises on error.
     """
@@ -200,6 +202,9 @@ def generate_configs(
             "bucket_reso_steps": 64,
             "bucket_no_upscale": True,
         })
+    if box_captions:
+        from core.moss_captions import dataset_settings
+        dataset_config["general"].update(dataset_settings())
     if dataset_overrides:
         dataset_config = config_overrides.apply(dataset_config, dataset_overrides)
     with open(dataset_toml_path, "w", encoding="utf-8") as f:

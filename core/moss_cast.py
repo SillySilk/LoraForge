@@ -17,13 +17,16 @@ def found_list(names_boxes) -> list:
 
 
 def known_tag(p: dict) -> str:
-    return f"({p['abbr']})"
+    """"(MM)", or the plain name for someone without initials (a training set's people)."""
+    return f"({p['abbr']})" if p["abbr"] else p["name"]
 
 
 def known_line(p: dict, outfit: str = "") -> str:
     """Their main-caption line: the saved description, then what they wear here."""
-    line = f"{known_tag(p)} {p['name']}, {p['description'].strip()}"
-    return f"{line} {outfit.strip()}" if outfit.strip() else line
+    who = f"{known_tag(p)} {p['name']}" if p["abbr"] else p["name"]
+    about, outfit = p["description"].strip(), outfit.strip()
+    line = f"{who}, {about}" if about else f"{who}:" if outfit else who
+    return f"{line} {outfit}" if outfit else line
 
 
 def outfit_prompt(name: str) -> str:

@@ -422,6 +422,10 @@ class MainWindow(QMainWindow):
         self._home_tab.prefix_changed.connect(self._dataset_tab.set_prefix)
         self._home_tab.model_changed.connect(self._train_tab.set_model)
         self._home_tab.caption_style_changed.connect(self._on_home_caption_style)
+        self._home_tab.whos_who_requested.connect(self._open_whos_who)
+        self._train_tab.box_captions_changed.connect(self._on_box_captions_changed)
+        self._dataset_tab.caption_finished.connect(self._show_box_captions)
+        self._dataset_tab.dataset_loaded.connect(lambda *_: self._show_box_captions())
         self._train_tab.model_changed.connect(self._on_model_changed)
         self._train_tab.caption_style_changed.connect(self._on_train_caption_style)
         self._home_tab.prefix_changed.connect(self._train_tab.set_quality_prefix)
@@ -919,6 +923,7 @@ class MainWindow(QMainWindow):
         self._dataset_tab.set_caption_style(style)
         from core.settings import AppSettings
         AppSettings().set("model", model_id)
+        self._show_box_captions()
         self._refresh_rail()
         self._refresh_home_summary()
 
@@ -959,6 +964,76 @@ class MainWindow(QMainWindow):
                 return
             self._train_tab.stop_for_exit()
         super().closeEvent(event)
+
+    # ---- MOSS box captions (Home → Who's who) ----
+
+    def _on_box_captions_changed(self, on: bool):
+        from core.settings import AppSettings
+        AppSettings().set("box_captions", on)
+        self._show_box_captions()
+
+    def _show_box_captions(self):
+        """Mirror the switch to the Dataset tab, and the switch and progress to Home."""
+        from core import whos_who
+        on = self._train_tab.box_captions()
+        self._dataset_tab.set_box_captions(on)
+        folder = self._dataset_tab.get_folder_path()
+        total = len(whos_who.pictures(folder)) if on else 0
+        waiting = len(whos_who.layout_jobs(folder)) if total else 0
+        self._home_tab.set_box_captions(
+            self._train_tab.model() == "moss", on, total - waiting, total)
+
+    def _open_whos_who(self):
+        from core import face_match
+        from core.settings import AppSettings
+        from PySide6.QtWidgets import QFileDialog
+        from ui.whos_who_dialog import WhosWhoDialog
+        folder = self._dataset_tab.get_folder_path()
+        if not folder:
+            QMessageBox.warning(self, "No dataset", "Choose a dataset folder on Home first.")
+            return
+        app = AppSettings()
+        pack = face_match.find_pack(app.get("face_pack_dir"), [
+            app.get(k) for k in ("moss_dit_path", "moss_te_path", "moss_vae_path")])
+        if not pack:
+            QMessageBox.information(
+                self, "Face files needed",
+                f"Matching faces needs InsightFace's {face_match.PACK} files "
+                f"({face_match.DETECTOR} and {face_match.RECOGNISER}). Forge's face tools "
+                "download them; choose the folder that holds them.")
+            pack = QFileDialog.getExistingDirectory(self, "Folder with the face files")
+            if not pack:
+                return
+            if not face_match.has_pack(pack):
+                QMessageBox.warning(self, "Face files needed",
+                                    f"{face_match.DETECTOR} and {face_match.RECOGNISER} are "
+                                    f"not both in {pack}.")
+                return
+            app.set("face_pack_dir", pack)
+        dialog = WhosWhoDialog(folder, pack, self._train_tab.box_captions(),
+                               self._dataset_tab.get_trigger_word(), self)
+        dialog.boxes_toggled.connect(self._train_tab.set_box_captions)
+        dialog.exec()
+        self._show_box_captions()
+
+    def _boxes_ready(self) -> bool:
+        """Before anything unattended starts: is Who's who settled for box captions?"""
+        from core import whos_who
+        from core.describe_models import read_describe_defaults
+        from core.moss_layout_process import layout_model_problem
+        if not self._train_tab.box_captions():
+            return True
+        folder = self._dataset_tab.get_folder_path()
+        problem = (whos_who.problem(folder, self._train_tab.get_subject_type())
+                   or layout_model_problem(read_describe_defaults()[0]))
+        if problem:
+            QMessageBox.warning(self, "Box captions", problem)
+            return False
+        left = whos_who.summary(whos_who.load(folder))["unsure"]
+        return not left or QMessageBox.question(
+            self, "Box captions",
+            f"{left} picture(s) in Who's who still have someone unnamed. They will be "
+            "described from the picture without a name.\n\nGo on?") == QMessageBox.Yes
 
     def _on_home_caption_style(self, style: str):
         self._train_tab.set_caption_style(style)
@@ -1010,7 +1085,11 @@ class MainWindow(QMainWindow):
         self._fill_krea_trigger()
         subject = self._train_tab.get_subject_type()
         has_roster = any(c.token.strip() for c in ch.load(folder).roster)
-        captioned = bool(workflow.caption_state(folder).get("done"))
+        if not self._boxes_ready():
+            return
+        from core import whos_who
+        captioned = bool(workflow.caption_state(folder).get("done")) and not (
+            self._train_tab.box_captions() and whos_who.layout_jobs(folder))
         self._qr_phases = quick_run.plan_phases(subject, has_roster, captioned)
         self._home_tab.apply_run_progress({"kind": "reset"})  # zero the bar before each run
         self._switch_tab(4)  # surface the live training log + sample previews
@@ -1027,6 +1106,8 @@ class MainWindow(QMainWindow):
             return
         if not self._train_tab.get_lora_name():
             QMessageBox.warning(self, "Name required", "Name the LoRA first (Home → LoRA name).")
+            return
+        if not self._boxes_ready():
             return
         busy = "a batch run is in progress" if self._batch_tab.is_running() \
             else self._batch_tab._gpu_busy_check()
@@ -1104,6 +1185,8 @@ class MainWindow(QMainWindow):
         folder = self._dataset_tab.get_folder_path()
         if not folder:
             QMessageBox.warning(self, "No dataset", "Choose a dataset folder on Home first.")
+            return
+        if not self._boxes_ready():
             return
         self._fill_krea_trigger()
         self._home_tab.apply_run_progress({"kind": "reset"})

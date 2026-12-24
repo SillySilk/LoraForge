@@ -213,6 +213,7 @@ class TrainTab(QWidget):
     training_active = Signal(bool)           # run started/ended -> Home Start/Stop state
     training_paused = Signal(bool)           # run paused/resumed -> Home Pause button
     model_changed = Signal(str)              # model preset id (Home mirrors it)
+    box_captions_changed = Signal(bool)
     caption_style_changed = Signal(str)      # caption style (Home + Dataset mirror it)
     config_overrides_changed = Signal(int)   # number of advanced-setting changes
 
@@ -262,6 +263,7 @@ class TrainTab(QWidget):
         # The optimizer/network defaults last put in the controls (see _adopt_network_defaults).
         self._applied_network = None
         self._caption_style = models.get(self._model).caption_style
+        self._box_captions = bool(AppSettings().get("box_captions"))
         self._onetrainer_root = ""
         self._continue_epoch = 0          # Train further: the OneTrainer backup's epoch
         self._added_folders = []          # the set's added sub-folders (core/added_sets.py)
@@ -496,6 +498,15 @@ class TrainTab(QWidget):
                     value = value.replace(old, new)
                 flat[path] = value
         return flat, ""
+
+    def box_captions(self) -> bool:
+        """Train on MOSS boxes too (switched in Home's Who's who; other models ignore it)."""
+        return self._box_captions and self._model == "moss"
+
+    def set_box_captions(self, on: bool):
+        if bool(on) != self._box_captions:
+            self._box_captions = bool(on)
+            self.box_captions_changed.emit(self._box_captions)
 
     def caption_style(self) -> str:
         return self._caption_style
@@ -1476,6 +1487,7 @@ class TrainTab(QWidget):
             debug_profiles=bool(AppSettings().get("debug_profiles")),
             added_folders=list(self._added_folders),
             boosted=list(self._boosted),
+            box_captions=self.box_captions(),
         )
         return rd, ""
 
@@ -1488,6 +1500,8 @@ class TrainTab(QWidget):
         self._subject_combo.setCurrentIndex(idx)
         if getattr(rd, "caption_style", ""):
             self.set_caption_style(rd.caption_style)
+        if self._model == "moss":
+            self.set_box_captions(getattr(rd, "box_captions", False))
         self._lora_name_edit.setText(rd.lora_name or "")
         self._set_optimizer(getattr(rd, "optimizer", "prodigy"))
         self._lr_spin.setValue(rd.learning_rate)
@@ -2229,6 +2243,7 @@ class TrainTab(QWidget):
             network_weights=(self._network_weights_edit.text().strip() or None),
             training_comment=(self._trigger_word if self._metadata_check.isChecked() and self._trigger_word else None),
             extra_args=extra,
+            box_captions=self.box_captions(),
         )
 
     def _generate_config(self):
@@ -2329,7 +2344,17 @@ class TrainTab(QWidget):
         if not self._config_path or not Path(self._config_path).exists():
             return
 
+        from core import moss_captions
+        try:
+            boxes_line = (moss_captions.write_for_run(self._config_path)
+                          if self.box_captions() else "")
+        except (moss_captions.BoxCaptionError, OSError) as e:
+            QMessageBox.warning(self, "Cannot Start Training", str(e))
+            return
+
         self._log_edit.clear()
+        if boxes_line:
+            self._on_log_line(f"[LoRA Forge] {boxes_line}")
         for w in self._moss_warnings:
             self._on_log_line(f"[LoRA Forge] {w}")
         if not self._sample_enable_check.isChecked():

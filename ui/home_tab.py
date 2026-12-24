@@ -61,6 +61,7 @@ class HomeTab(QWidget):
     start_train_requested = Signal()  # pillar "Start Training" button
     stop_train_requested = Signal()   # pillar "Stop" button (enabled while a run is live)
     pause_train_requested = Signal()  # pillar "Pause"/"Resume" toggle (enabled while a run is live)
+    whos_who_requested = Signal()     # "Who's who…" — MainWindow opens the face-naming screen
     stop_caption_requested = Signal()  # Caption pillar "Stop" (enabled while captioning runs)
     presets_closed = Signal()         # an Options/Step Calculator modal closed → re-pull summary
     preset_pick_requested = Signal()  # PRESET button — MainWindow opens the picker (owns the data)
@@ -386,6 +387,15 @@ class HomeTab(QWidget):
         cl.addLayout(self._stage_chip_row())
         cl.addSpacing(8)
         cl.addLayout(self._describe_model_row())
+        self._whos_who_btn = QPushButton("Who's who…")
+        self._whos_who_btn.setObjectName("af_btn_ghost")
+        self._whos_who_btn.setCursor(Qt.PointingHandCursor)
+        self._whos_who_btn.setToolTip("Name the people in this set and turn on box captions, "
+                                      "which teach MOSS who is where in each picture.")
+        self._whos_who_btn.clicked.connect(self.whos_who_requested.emit)
+        self._whos_who_btn.setVisible(False)
+        cl.addSpacing(6)
+        cl.addWidget(self._whos_who_btn, 0, Qt.AlignLeft)
         cl.addStretch()
         # primary action; the mass of options lives in the Options modal. Stop rides
         # alongside, like Train's, and lights up only while captioning is live.
@@ -490,10 +500,12 @@ class HomeTab(QWidget):
         return head
 
     # Caption pillar stages, in run order. Each maps to the sidecar its engine writes.
-    _STAGE_DEFS = [("tag", "Tag"), ("describe", "Describe"), ("combine", "Combine")]
+    _STAGE_DEFS = [("tag", "Tag"), ("describe", "Describe"), ("combine", "Combine"),
+                   ("layout", "Boxes")]     # Boxes: MOSS only, while box captions are on
     # parse_progress phases → stage chip. Refine reworks the natural-language draft,
     # so its ticks show on DESCRIBE.
-    _PHASE_TO_STAGE = {"Tag": "tag", "Describe": "describe", "Refine": "describe"}
+    _PHASE_TO_STAGE = {"Tag": "tag", "Describe": "describe", "Refine": "describe",
+                       "Boxes": "layout"}
 
     def _stage_chip_row(self) -> QHBoxLayout:
         row = QHBoxLayout()
@@ -521,7 +533,18 @@ class HomeTab(QWidget):
                 arr = QLabel("→")
                 arr.setObjectName("label_field")
                 row.addWidget(arr)
+        self._boxes_arrow = arr
+        chip.setVisible(False)
+        arr.setVisible(False)
         return row
+
+    def set_box_captions(self, offered: bool, on: bool, done: int = 0, total: int = 0):
+        """`offered` = the model can train on boxes (MOSS); `on` = this set does."""
+        self._whos_who_btn.setVisible(offered)
+        self._whos_who_btn.setText("Who's who: box captions on" if on else "Who's who…")
+        for w in (self._stage_chips["layout"], self._boxes_arrow):
+            w.setVisible(offered and on)
+        self._stage_count_labels["layout"].setText(self._stage_count_text(done, total))
 
     def _describe_model_row(self) -> QHBoxLayout:
         """Read-only note of which model DESCRIBE will use, plus a jump to Setup.

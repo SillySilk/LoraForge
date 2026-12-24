@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 
 from core import characters as characters_mod
 from core import caption_policy as cp
+from core import whos_who
 from core.caption_progress import parse_progress
 from core.caption_rules import parse_rules
 from core.caption_runner import CaptionJob, CaptionRunner
@@ -48,7 +49,7 @@ GRID_COLS = 4
 WORKFLOW_IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")
 
 PROCESS_STEPS = ["tag", "describe", "combine"]
-STEP_NAMES = {"tag": "Tag", "describe": "Describe", "combine": "Combine"}
+STEP_NAMES = {"tag": "Tag", "describe": "Describe", "combine": "Combine", "layout": "Boxes"}
 # CaptionRunner.tick's phase string (see core/caption_progress.py::_PHASES) back to the
 # step key phase_text() expects.
 _PHASE_TO_STEP = {v: k for k, v in STEP_NAMES.items()}
@@ -339,6 +340,7 @@ class DatasetTab(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._box_captions = False      # MOSS box captions (set_box_captions)
         self._folder_path = ""
         self._sdscripts_path = ""
         self._image_data = []   # list of dicts from scan_folder
@@ -427,7 +429,17 @@ class DatasetTab(QWidget):
     def _build_process_chain(self) -> list:
         """Steps the Run captioning / Home auto-pipeline runs, in order: the caption style's."""
         from core.caption_runner import chain_for_style
-        return chain_for_style(self._caption_style_now())
+        chain = chain_for_style(self._caption_style_now())
+        return chain + ["layout"] if self._box_captions else chain
+
+    def set_box_captions(self, on: bool):
+        """MOSS box captions, switched in Home's Who's who."""
+        self._box_captions = bool(on)
+
+    def _only_boxes_left(self, state) -> bool:
+        """Every caption is written and just boxes are missing: nothing to ask about."""
+        return bool(self._box_captions and state.captioned and not state.partial
+                    and not state.untouched and whos_who.layout_jobs(self._folder_path))
 
     def set_caption_style(self, style: str):
         """Prose / Tags / Prose + tags, mirrored from Home (core.models.CAPTION_STYLES)."""
@@ -1237,6 +1249,8 @@ class DatasetTab(QWidget):
             state = cp.scan(self._folder_path)
         if not cp.has_conflict(state):
             return cp.OVERWRITE          # nothing to destroy; do the full chain
+        if self._only_boxes_left(state):
+            return cp.KEEP
         app = AppSettings()
         policy = app.get("caption_existing_policy")
         if policy != cp.ASK:

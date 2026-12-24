@@ -39,6 +39,18 @@ def layout_model_warning(model_id: str) -> str:
     return _WARNING
 
 
+def build_set_args(script: str, jobs_file: str, model_id: str = "", cache_dir: str = "",
+                   gguf_model: str = "", gguf_mmproj: str = "", llama_server: str = "") -> list:
+    """Arguments for scripts/moss_layout_set_run.py (a whole photo set)."""
+    args = [script, jobs_file]
+    for flag, value in (("model_id", model_id), ("cache_dir", cache_dir),
+                        ("gguf_model", gguf_model), ("gguf_mmproj", gguf_mmproj),
+                        ("llama_server", llama_server)):
+        if value.strip():
+            args.append(f"--{flag}={value.strip()}")
+    return args
+
+
 def build_layout_args(script: str, image: str, out: str, model_id: str = "",
                       cache_dir: str = "", omit=(), gguf_model: str = "",
                       gguf_mmproj: str = "", llama_server: str = "",
@@ -89,6 +101,9 @@ class MossLayoutProcess(QObject):
         args = build_layout_args(script, image, out, model_id, cache_dir, omit,
                                  extra["gguf_model"], extra["gguf_mmproj"],
                                  extra["llama_server"], think_find, recheck, canvas)
+        self._launch(python, args)
+
+    def _launch(self, python: str, args: list):
         self._partial = ""
         self._process = QProcess(self)
         apply_no_window(self._process)
@@ -140,3 +155,28 @@ class MossLayoutProcess(QObject):
         ok = exit_code == 0
         self.log_line.emit("[Layout] Finished." if ok else f"[Layout] Failed (exit code {exit_code}).")
         self.finished.emit(ok)
+
+
+class MossLayoutSetProcess(MossLayoutProcess):
+    """Box captions for a whole photo set, unattended: scripts/moss_layout_set_run.py."""
+
+    def start_set(self, sdscripts_path: str, jobs: list, model_id: str = "",
+                  cache_dir: str = ""):
+        if self.is_running():
+            return
+        import os
+        import tempfile
+        from core.env import subprocess_python
+        from core.joycaption import resolve_run_inputs
+        fd, self._jobs_file = tempfile.mkstemp(prefix="af_boxes_", suffix=".json")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(jobs, f, ensure_ascii=False)
+        script = str(Path(__file__).resolve().parents[1] / "scripts" / "moss_layout_set_run.py")
+        extra = resolve_run_inputs("", model_id)
+        self._launch(subprocess_python(sdscripts_path), build_set_args(
+            script, self._jobs_file, model_id, cache_dir, extra["gguf_model"],
+            extra["gguf_mmproj"], extra["llama_server"]))
+
+    def _on_finished(self, exit_code: int, status):
+        Path(self._jobs_file).unlink(missing_ok=True)
+        super()._on_finished(exit_code, status)

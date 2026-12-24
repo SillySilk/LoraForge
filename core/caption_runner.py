@@ -7,21 +7,22 @@ so `main.py --run-batch` can run it under a bare QCoreApplication.
 `plan_stages` is pure and carries the policy decision; the runner just executes.
 """
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
-from core import af_log, caption_manifest, caption_policy as cp
+from core import af_log, caption_manifest, caption_policy as cp, whos_who
 from core.caption_progress import parse_progress
 from core.dataset_manager import combine_all
 from core.gpu_check import free_vram_mb
 from core.joycaption import JoyCaptionProcess
+from core.moss_layout_process import MossLayoutSetProcess, layout_model_problem
 from core.settings import AppSettings
 from core.tagger import TaggerProcess
 
 
-VALID_STAGES = ("tag", "describe", "combine")
+VALID_STAGES = ("tag", "describe", "combine", "layout")
 
 
 def _default_chain():
@@ -109,6 +110,12 @@ def plan_stages(job: CaptionJob, state) -> list:
             raise ValueError(
                 f"unknown caption stage {stage!r} in job.chain — must be one of "
                 f"{VALID_STAGES}")
+    if "layout" in job.chain:
+        # MOSS box captions keep their own record of what is done, so a set whose
+        # captions are finished can still have pictures waiting for boxes.
+        rest = plan_stages(replace(job, chain=[s for s in job.chain if s != "layout"]), state)
+        waiting = whos_who.layout_jobs(job.dataset_folder, redo=job.policy == cp.OVERWRITE)
+        return rest + ([("layout", [j["image"] for j in waiting])] if waiting else [])
     images = cp.images_for(state, job.policy)
     if not images:
         return []
@@ -148,10 +155,12 @@ class CaptionRunner(QObject):
         self._only_file = None
         self._tagger = TaggerProcess(self)
         self._joy = JoyCaptionProcess(self)
-        for proc in (self._tagger, self._joy):
+        self._boxes = MossLayoutSetProcess(self)
+        for proc in (self._tagger, self._joy, self._boxes):
             proc.log_line.connect(self._on_log)
         self._tagger.finished.connect(lambda ok: self._step_done("tag", ok))
         self._joy.finished.connect(lambda ok: self._step_done("describe", ok))
+        self._boxes.finished.connect(lambda ok: self._step_done("layout", ok))
 
     def is_running(self) -> bool:
         return self._running
@@ -169,7 +178,7 @@ class CaptionRunner(QObject):
         caption_manifest.record_settings(
             job.dataset_folder, job.trigger, job.prefix, job.order, job.chain,
             caption_style=job.caption_style)
-        if any(stage == "describe" for stage, _ in self._stages):
+        if any(stage in ("describe", "layout") for stage, _ in self._stages):
             self._warn_if_vram_low()
         self._running = True
         self._next()
@@ -191,7 +200,7 @@ class CaptionRunner(QObject):
             return
         self._running = False
         self._stages = []
-        for proc in (self._tagger, self._joy):
+        for proc in (self._tagger, self._joy, self._boxes):
             if proc.is_running():
                 proc.stop()
         self._cleanup_only_file()
@@ -249,6 +258,17 @@ class CaptionRunner(QObject):
                 sources=sources_for_style(job.caption_style))
             self.log_line.emit(f"[Combine] {written} caption file(s) built, {errors} error(s).")
             self._step_done("combine", errors == 0)
+        elif stage == "layout":
+            problem = layout_model_problem(job.describe_model_id)
+            if problem:
+                self._on_log(f"[Boxes] {problem}")
+                self._step_done("layout", False)
+                return
+            todo = set(images)
+            jobs = [j for j in whos_who.layout_jobs(job.dataset_folder, redo=True)
+                    if j["image"] in todo]
+            self._boxes.start_set(job.sdscripts_path, jobs, job.describe_model_id,
+                                  job.describe_cache_dir)
 
     def _step_done(self, stage: str, ok: bool):
         if not self._running or not self._stages or self._stages[0][0] != stage:

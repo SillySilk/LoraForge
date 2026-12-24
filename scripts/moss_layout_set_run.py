@@ -16,9 +16,8 @@ from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
 ROOT = str(_HERE.parent)
-# No text boxes: on small photos the model reads words that aren't there ("KIMBERLY" on a
-# blank page), and a training caption must not claim them.
-OMIT = frozenset({"text"})
+READ_PROMPT = ("Read the lettering in this crop. Reply with only the exact words you can "
+               "clearly make out, or NONE if there are no legible letters. Do not guess.")
 MAX_RESTARTS = 5       # model reloads in one run before giving up
 
 
@@ -51,6 +50,27 @@ def picker(people: list, size, strangers=(), others: int = 0):
     return pick
 
 
+def real_text(image, draft: dict, ask) -> dict:
+    """Drop text boxes that a second look, not told what to expect, can't read. On small
+    photos the find pass reads words that aren't there ("KIMBERLY" on a blank page), and a
+    training caption must not claim them. Text that is there always keeps its box."""
+    from difflib import SequenceMatcher
+    from core.moss_layout import _crop
+    plain = lambda t: "".join(c for c in t.lower() if c.isalnum())
+    kept = []
+    for item in draft["items"]:
+        if item["label"] == "text":
+            crop = _crop(image, item["bbox"], draft["width"], draft["height"], 0.25)
+            said, words = plain(ask(crop, READ_PROMPT, 200)), plain(item["text"])
+            same = SequenceMatcher(None, said, words).ratio() >= 0.5 or (
+                len(said) >= 3 and (said in words or words in said))
+            if not same:
+                _say(f"[Layout] left out text a second look couldn't read: {item['text']}")
+                continue
+        kept.append(item)
+    return {**draft, "items": kept}
+
+
 def draft_for(job: dict, ask):
     """The picture's layout, or None. A second, more careful try follows a failed one."""
     from PIL import Image
@@ -59,7 +79,7 @@ def draft_for(job: dict, ask):
         image = im.convert("RGB")
     for careful in (False, True):
         try:
-            draft = layout_for(image, ask, omit=OMIT, log=_say, think_find=careful,
+            draft = layout_for(image, ask, log=_say, think_find=careful,
                                pick=picker(job["people"], image.size, job.get("strangers", ()),
                                            job.get("others", 0))
                                if job["people"] else None)
@@ -73,7 +93,9 @@ def draft_for(job: dict, ask):
                 _say(f"[Layout] the layout never names {', '.join(absent)}.")
                 draft = None
         if draft is not None:
-            return draft
+            draft = real_text(image, draft, ask)
+            if draft["items"]:
+                return draft
         if not careful:
             _say("[Layout] trying once more, looking it over first…")
     return None

@@ -53,7 +53,7 @@ class _Model:
 
 
 def _draft(name="Jack"):
-    return {"summary": {"caption": f"{name}: They wear a suit."}, "items": [{"caption": name}]}
+    return {"summary": {"caption": f"{name}: They wear a suit."}, "items": [{"label": "character", "caption": name}]}
 
 
 def _layout(answers):
@@ -107,6 +107,16 @@ def test_a_model_that_keeps_stopping_ends_the_step(monkeypatch, folder):
 def test_one_bad_picture_does_not_end_the_night(monkeypatch, folder):
     made, _calls, _ = _run(monkeypatch, folder, [ValueError("bad"), _draft()])
     assert made == 1
+
+
+def test_text_keeps_its_box_only_when_it_is_really_there():
+    draft = {"width": 640, "height": 480, "items": [
+        {"label": "text", "text": '"KIMBERLY"', "bbox": [0, 0, 90, 40]},
+        {"label": "text", "text": '"EXIT"', "bbox": [200, 0, 300, 40]},
+        {"label": "character", "caption": "Jack", "bbox": [0, 0, 640, 480]}]}
+    replies = ["NONE", "Exit"]
+    got = script.real_text(Image.new("RGB", (640, 480)), draft, lambda *_a: replies.pop(0))
+    assert [i.get("text") for i in got["items"]] == ['"EXIT"', None]
 
 
 # ---- the caption chain and the queue ------------------------------------------

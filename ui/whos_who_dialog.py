@@ -85,7 +85,7 @@ class _Tile(QFrame):
         picture.setMinimumHeight(THUMB)
         picture.setToolTip(path)
         self._combo = _Combo()
-        self._combo.setMinimumWidth(THUMB + 10)
+        self.setFixedWidth(THUMB + 32)
         self._combo.activated.connect(lambda _i: self.answered.emit())
         self._note = QLabel()
         self._note.setObjectName("af_eyebrow_mute")

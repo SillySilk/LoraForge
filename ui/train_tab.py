@@ -259,6 +259,8 @@ class TrainTab(QWidget):
         self._gpu_busy_check = lambda: None
         # Model preset (core/models.py): which base model this run trains and how.
         self._model = models.DEFAULT_MODEL
+        # The optimizer/network defaults last put in the controls (see _adopt_network_defaults).
+        self._applied_network = None
         self._caption_style = models.get(self._model).caption_style
         self._onetrainer_root = ""
         self._continue_epoch = 0          # Train further: the OneTrainer backup's epoch
@@ -419,6 +421,7 @@ class TrainTab(QWidget):
             spin.setValue(max(500, int(default or preset.default_target_steps)))
         spin.blockSignals(False)
         self._caption_style = preset.caption_style
+        self._adopt_network_defaults()
         every = self._sample_every()
         self._sample_count_lbl.setText(
             f"{SAMPLE_COUNT}+ preview images per epoch (one per character)." if every == 1
@@ -549,6 +552,8 @@ class TrainTab(QWidget):
             self._lr_spin.setValue(preset.learning_rate)
         self._dim_spin.setValue(preset.network_dim)
         self._alpha_spin.setValue(preset.network_alpha)
+        if preset.builtin:      # a built-in is the default, not a hand-picked setting
+            self._applied_network = self._network_values()
         self._uncap_check.setChecked(preset.uncap_steps)
         if preset.target_steps:
             self.set_target_steps(preset.target_steps)
@@ -567,6 +572,7 @@ class TrainTab(QWidget):
         self._on_optimizer_changed()  # sync LR row visibility + note + summary
         self._dim_spin.setValue(app_settings.get("default_network_dim"))
         self._alpha_spin.setValue(app_settings.get("default_network_alpha"))
+        self._applied_network = self._network_values()
         self._uncap_check.setChecked(app_settings.get("default_uncap_steps"))
         self._target_steps_spin.setValue(app_settings.get("default_target_steps"))
         self._train_text_encoder = app_settings.get("default_train_text_encoder")
@@ -769,7 +775,7 @@ class TrainTab(QWidget):
         optim_row.addWidget(QLabel("Optimizer preset:"))
         self._optimizer_combo = QComboBox()
         self._optimizer_combo.addItem(
-            "Prodigy+ ScheduleFree — auto LR (recommended)", "prodigy")
+            "Prodigy+ ScheduleFree — auto LR", "prodigy")
         self._optimizer_combo.addItem(
             "AdamW8bit — constant LR (Civitai classic)", "adamw8bit")
         self._optimizer_combo.currentIndexChanged.connect(self._on_optimizer_changed)
@@ -1235,7 +1241,7 @@ class TrainTab(QWidget):
         "prodigy": ("Prodigy+ ScheduleFree auto-tunes the learning rate and needs no "
                     "schedule — the most forgiving choice for anchoring concepts."),
         "adamw8bit": ("AdamW8bit with a constant learning rate — the classic Civitai-era "
-                      "recipe, handy for comparing against older runs. Uses the learning "
+                      "recipe, and the default for people on MOSS-Image. Uses the learning "
                       "rate above (default 1e-4)."),
     }
     _OPT_TILE = {"prodigy": "Prodigy", "adamw8bit": "AdamW8bit"}
@@ -1276,6 +1282,27 @@ class TrainTab(QWidget):
         idx = self._optimizer_combo.findData((optimizer or "prodigy").lower())
         self._optimizer_combo.setCurrentIndex(idx if idx >= 0 else 0)
 
+    def _network_values(self) -> tuple:
+        return (self._current_optimizer(), self._lr_spin.value(),
+                self._dim_spin.value(), self._alpha_spin.value())
+
+    def _adopt_network_defaults(self):
+        """After the model or subject changes, move the optimizer and network controls to
+        the new defaults, unless they were set by hand or by a saved set."""
+        if self._applied_network is None or self._network_values() != self._applied_network:
+            return
+        from core.train_presets import model_defaults
+        want = {"optimizer": self._app_settings.get("default_optimizer") or "prodigy",
+                "learning_rate": 1e-4,
+                "network_dim": self._app_settings.get("default_network_dim"),
+                "network_alpha": self._app_settings.get("default_network_alpha"),
+                **model_defaults(self._lora_type_for_subject(), self._model)}
+        self._set_optimizer(want["optimizer"])
+        self._lr_spin.setValue(want["learning_rate"])
+        self._dim_spin.setValue(want["network_dim"])
+        self._alpha_spin.setValue(want["network_alpha"])
+        self._applied_network = self._network_values()
+
     def _set_resolution(self, resolution: int):
         idx = self._resolution_combo.findData(int(resolution or 1024))
         # Unknown value (hand-edited set JSON) falls back to the 1024 default entry.
@@ -1298,6 +1325,7 @@ class TrainTab(QWidget):
         ))
 
     def _on_subject_changed(self):
+        self._adopt_network_defaults()
         self._apply_suggestion()
         self._recalculate()
         self.subject_type_changed.emit()
@@ -1455,6 +1483,9 @@ class TrainTab(QWidget):
         """Inverse of build_run_definition: push a saved set back into the widgets."""
         self.set_model(getattr(rd, "model", "") or models.DEFAULT_MODEL)
         self.set_config_overrides(getattr(rd, "config_overrides", None) or {})
+        # Before the set's own numbers: changing the subject re-suggests steps and network.
+        idx = {"character": 0, "concept": 1, "style": 2}.get(rd.subject_type, 0)
+        self._subject_combo.setCurrentIndex(idx)
         if getattr(rd, "caption_style", ""):
             self.set_caption_style(rd.caption_style)
         self._lora_name_edit.setText(rd.lora_name or "")
@@ -1475,8 +1506,6 @@ class TrainTab(QWidget):
         # Not restored from the set: previews are on unless switched off for this one run.
         self._sample_enable_check.setChecked(True)
         self._sample_prompts_edit.setPlainText("\n".join(rd.sample_prompts or []))
-        idx = {"character": 0, "concept": 1, "style": 2}.get(rd.subject_type, 0)
-        self._subject_combo.setCurrentIndex(idx)
         # Internal dataset/trigger state used by config generation
         self._dataset_path = rd.dataset_folder
         self._added_folders = list(getattr(rd, "added_folders", None) or [])

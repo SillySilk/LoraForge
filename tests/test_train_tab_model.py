@@ -112,3 +112,45 @@ def test_lowvram_indicator_hides_for_moss_and_returns_for_anima(tmp_path):
         assert t._lowvram_indicator.isHidden() is False
     finally:
         lowvram.clear()
+
+
+def _with_defaults(tmp_path):
+    from core.settings import AppSettings
+    t = _tab(tmp_path)
+    t.apply_defaults(AppSettings())
+    return t
+
+
+def _network(t):
+    return t._current_optimizer(), t._dim_spin.value(), t._alpha_spin.value()
+
+
+def test_network_defaults_follow_model_and_subject(tmp_path):
+    t = _with_defaults(tmp_path)
+    assert _network(t) == ("prodigy", 16, 8)
+    t.set_model("moss")
+    assert _network(t) == ("adamw8bit", 32, 32) and t._lr_spin.value() == 1e-4
+    t.set_subject_type("style")
+    assert _network(t) == ("prodigy", 16, 8)
+    t.set_subject_type("character")
+    assert _network(t) == ("adamw8bit", 32, 32)
+    t.set_model("anima")
+    assert _network(t) == ("prodigy", 16, 8)
+
+
+def test_hand_set_network_survives_model_and_subject_changes(tmp_path):
+    t = _with_defaults(tmp_path)
+    t._dim_spin.setValue(64)
+    t.set_model("moss")
+    t.set_subject_type("style")
+    assert _network(t) == ("prodigy", 64, 8)
+
+
+def test_a_saved_set_keeps_its_own_network_and_steps(tmp_path):
+    from core.batch import RunDefinition
+    t = _with_defaults(tmp_path)
+    for subject in ("style", "character"):
+        t.apply_run_definition(RunDefinition(
+            "K", str(tmp_path / "ds"), 4, model="moss", subject_type=subject,
+            optimizer="prodigy", network_dim=16, network_alpha=8, target_steps=900))
+        assert _network(t) == ("prodigy", 16, 8) and t.get_target_steps() == 900

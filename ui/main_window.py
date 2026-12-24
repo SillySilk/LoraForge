@@ -822,6 +822,7 @@ class MainWindow(QMainWindow):
         p = tp.find(self._presets_store(), name)
         if p is None:
             return
+        p = tp.for_model(p, self._train_tab.model())
         self._preset_name = p.name
         self._train_tab.apply_preset(p)
         self._home_tab.set_preset_label(p.name)
@@ -989,6 +990,7 @@ class MainWindow(QMainWindow):
             self._preset_name = tp.builtin_for_subject(subject).name
         self._home_tab.set_preset_label(self._preset_name)
         self._characters_tab.set_anchor_gate(is_style)
+        self._refresh_home_summary()    # the network defaults can follow the subject
 
     def _on_home_run(self):
         """Home Run → unattended pipeline: (detect names) → (caption) → train.

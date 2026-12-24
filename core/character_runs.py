@@ -67,6 +67,11 @@ def plan(main_run, data, names, steps: int | None = DEFAULT_STEPS):
     under MIN_IMAGES. `steps=None` gives each run the suggested steps for its own
     image count on the main run's model."""
     from core.step_calculator import suggest_target_steps
+    from core.train_presets import model_defaults
+    # Each of these runs is a person, so after a style main run they take the model's
+    # person settings. A person main run's own settings carry over.
+    person = ({} if main_run.subject_type == "character"
+              else model_defaults("character", main_run.model))
     runs, skipped = [], []
     for token, solo in solo_images(data, names).items():
         name = run_name(main_run.lora_name, token)
@@ -95,6 +100,7 @@ def plan(main_run, data, names, steps: int | None = DEFAULT_STEPS):
             character_source=source,
             character_token=token,
             status="queued",
+            **person,
         ))
     return runs, skipped
 

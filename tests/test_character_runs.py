@@ -224,7 +224,10 @@ def test_plan_auto_steps_per_character(tmp_path):
     data = _set(tmp_path / "set", {"Jay": 20, "Gloria": 60})
     runs, _ = CR.plan(_main(tmp_path / "set", tmp_path / "out", model="moss"), data,
                       CR.image_names(str(tmp_path / "set")), steps=None)
-    assert {r.character_token: r.target_steps for r in runs} == {"Jay": 600, "Gloria": 980}
+    assert {r.character_token: r.target_steps for r in runs} == {"Jay": 1414, "Gloria": 2449}
+    # A person run takes the model's person settings, whatever the main run used.
+    assert {(r.optimizer, r.learning_rate, r.network_dim, r.network_alpha) for r in runs} == {
+        ("adamw8bit", 1e-4, 32, 32)}
 
 
 def test_plan_fixed_steps_unchanged(tmp_path):

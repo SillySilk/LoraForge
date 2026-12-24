@@ -16,7 +16,7 @@ QSettings round-trip.
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 
 from core import models
 
@@ -50,6 +50,27 @@ BUILTINS = (
     TrainPreset("Style", subject_type="style", builtin=True),
 )
 DEFAULT_NAME = "Person"
+
+# Where a model needs different settings from the shared 16/8 + Prodigy, per subject.
+# MOSS people (2026-12-24): at 16/8 with Prodigy, finished person LoRAs changed the model
+# 3-9x less than published celebrity LoRAs, and the likeness was weak. Those use dim =
+# alpha = 32 with AdamW at a constant 1e-4. Alpha below dim scales the LoRA down.
+_MODEL_DEFAULTS = {
+    ("moss", "character"): {"optimizer": "adamw8bit", "learning_rate": 1e-4,
+                            "network_dim": 32, "network_alpha": 32},
+}
+
+
+def model_defaults(subject_type: str, model: str) -> dict:
+    """The optimizer/network settings `model` needs for this subject; {} = the shared ones."""
+    return dict(_MODEL_DEFAULTS.get((model, (subject_type or "").strip().lower()), {}))
+
+
+def for_model(preset: TrainPreset, model: str) -> TrainPreset:
+    """A built-in preset with `model`'s own settings; a custom one exactly as saved."""
+    if not preset.builtin:
+        return preset
+    return replace(preset, **model_defaults(preset.subject_type, model))
 
 
 def builtin_for_subject(subject_type: str) -> TrainPreset:
@@ -109,7 +130,8 @@ def all_presets(store_json: str) -> list[TrainPreset]:
 def presets_for(store_json: str, model_id: str) -> list[TrainPreset]:
     """The presets offered while `model_id` is selected: built-ins, model-less
     customs, and customs saved for that model."""
-    return [p for p in all_presets(store_json) if p.model in ("", model_id)]
+    return [for_model(p, model_id) for p in all_presets(store_json)
+            if p.model in ("", model_id)]
 
 
 def find(store_json: str, name: str) -> TrainPreset | None:

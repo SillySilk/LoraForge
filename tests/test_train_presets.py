@@ -111,3 +111,13 @@ def test_preset_overrides_round_trip():
 def test_bad_model_or_overrides_fall_back_to_defaults():
     [p] = tp.parse_customs('[{"name": "X", "model": "sdxl", "overrides": [1, 2]}]')
     assert p.model == "" and p.overrides == {}
+
+
+def test_only_moss_people_get_their_own_network_settings():
+    def knobs(name, model):
+        p = next(p for p in tp.presets_for("", model) if p.name == name)
+        return p.optimizer, p.network_dim, p.network_alpha
+    assert knobs("Person", "moss") == ("adamw8bit", 32, 32)
+    assert knobs("Style", "moss") == knobs("Person", "anima") == ("prodigy", 16, 8)
+    mine = tp.TrainPreset("Mine", network_dim=8, network_alpha=4)
+    assert tp.for_model(mine, "moss") is mine

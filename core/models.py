@@ -28,11 +28,11 @@ class StepProfile:
 
 ANIMA_STEPS = StepProfile(4, {"character": 56, "concept": 34, "style": 26},
                           {"character": 800, "concept": 800, "style": 800}, 3000)
-# MOSS baseline (2026-11-21, real-person test): a 40-image character came out right at
-# 800 steps = 20 exposures/image. Concept/style keep their old ratio to character.
-# Best guess, untested: steps grow by the square root of image count from that anchor
-# (60 images -> ~980, not 1200).
-MOSS_STEPS = StepProfile(1, {"character": 20, "concept": 12, "style": 6},
+# MOSS people: 2,000 steps for 40 images = 50 exposures/image (2026-12-24), the middle of
+# the 1,500-3,000 that published MOSS likeness recipes use. The earlier 800 left faces
+# weak. Concept/style are unchanged. Steps grow by the square root of image count from
+# that anchor (60 images -> ~2,450, not 3,000).
+MOSS_STEPS = StepProfile(1, {"character": 50, "concept": 12, "style": 6},
                          {"character": 600, "concept": 400, "style": 300}, 2500,
                          anchor_images=40)
 
@@ -56,7 +56,7 @@ MODELS = {
     m.id: m for m in (
         ModelPreset("anima", "Anima", KOHYA, "prose+tags", 500, steps=ANIMA_STEPS),
         ModelPreset("krea2", "Krea 2", ONETRAINER, "prose+tags", 0),
-        ModelPreset("moss", "MOSS-Image", KOHYA, "prose+tags", 800,
+        ModelPreset("moss", "MOSS-Image", KOHYA, "prose+tags", 2000,
                     steps=MOSS_STEPS, min_vram_gb=12, forge_test=False, auto_character_steps=True,
                     auto_memory=True),
     )

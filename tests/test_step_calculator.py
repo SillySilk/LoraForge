@@ -139,24 +139,25 @@ def test_anima_suggestions_unchanged():
     assert calculate_training_params(60, 840)["batch_size"] == 4
 
 
-def test_moss_character_baseline_40_images_is_800():
-    # The real-run anchor: Allura, 40 images, perfect at 800 steps.
-    assert suggest_target_steps("character", 40, model="moss") == 800
+def test_moss_character_baseline_40_images_is_2000():
+    assert suggest_target_steps("character", 40, model="moss") == 2000
 
 
 def test_moss_character_60_images():
-    # Square-root growth from the 40-image anchor: 800 * sqrt(1.5) = 980, not 1200.
-    assert suggest_target_steps("character", 60, model="moss") == 980
+    # Square-root growth from the 40-image anchor: 2000 * sqrt(1.5) = 2449, not 3000.
+    assert suggest_target_steps("character", 60, model="moss") == 2449
 
 
 def test_moss_steps_grow_slower_than_image_count():
-    s40, s80, s160 = (suggest_target_steps("character", n, model="moss") for n in (40, 80, 160))
+    s40, s80, s160 = (suggest_target_steps("character", n, model="moss", uncapped=True)
+                       for n in (40, 80, 160))
     assert s40 < s80 < s160
-    assert s80 == 1131 and s160 == 1600      # doubling images -> ~1.41x steps
+    assert s80 == 2828 and s160 == 4000      # doubling images -> ~1.41x steps
 
 
 def test_moss_character_small_set_floor():
-    assert suggest_target_steps("character", 20, model="moss") == 600
+    assert suggest_target_steps("character", 20, model="moss") == 1414
+    assert suggest_target_steps("character", 3, model="moss") == 600
 
 
 def test_moss_style_floor():
@@ -165,9 +166,8 @@ def test_moss_style_floor():
 
 def test_moss_cap():
     assert suggest_target_steps("character", 400, model="moss") == 2500
-    assert suggest_target_steps("character", 400, model="moss", uncapped=True) == 2530
+    assert suggest_target_steps("character", 400, model="moss", uncapped=True) == 6325
     assert is_capped("character", 400, model="moss")
-    assert not is_capped("character", 200, model="moss")
     assert not is_capped("character", 60, model="moss")
 
 

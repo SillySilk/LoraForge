@@ -231,6 +231,7 @@ class BatchRunner(QObject):
         # its own training (see _begin_run).
         self._captioner = CaptionRunner(self)
         self._captioner.log_line.connect(self.log_line)
+        self._captioner.pictures_removed.connect(self._on_pictures_removed)
         self._captioner.finished.connect(self._on_caption_finished)
 
     def is_running(self) -> bool:
@@ -404,6 +405,11 @@ class BatchRunner(QObject):
         self.log_line.emit(
             f"[Batch] '{run.lora_name}': captions were built as {recorded}; rebuilt "
             f"{written} as {style} ({len(only) - written} had nothing to rebuild from).")
+
+    def _on_pictures_removed(self, removed: list):
+        """Pictures that couldn't be boxed left the set; the repeats go by what is left."""
+        if self._running:
+            self._runs[self._idx].image_count -= len(removed)
 
     def _on_caption_finished(self, ok: bool):
         if not self._running:

@@ -319,6 +319,7 @@ class MainWindow(QMainWindow):
     def _connect_signals(self):
         # When dataset is loaded, sync to train tab
         self._dataset_tab.dataset_loaded.connect(self._on_dataset_loaded)
+        self._dataset_tab.pictures_removed.connect(self._on_pictures_removed)
 
         # Progress rail: navigation + readiness refresh on every step-changing event.
         self._rail.navigate.connect(self._on_rail_navigate)
@@ -1519,6 +1520,11 @@ class MainWindow(QMainWindow):
             f"Dataset loaded: {image_count} images from {folder_path}"
         )
         self._restore_saved_set(folder_path, image_count)
+
+    def _on_pictures_removed(self, folder_path: str, image_count: int):
+        self._train_tab.set_image_count(image_count)
+        self._characters_tab.set_dataset(folder_path)
+        self._refresh_rail()
 
     def _restore_saved_set(self, folder_path: str, image_count: int):
         """A dataset with a saved set (autosave writes one per LoRA name) reopens with

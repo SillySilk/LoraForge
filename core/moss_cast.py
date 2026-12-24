@@ -50,3 +50,6 @@ def picks_for(pick, names_boxes) -> dict:
 # because the script runs in the backend's Python, which has no PySide6.
 WHO_IS_WHO = "[Layout] WHO_IS_WHO "
 STOP = "STOP"
+# A set run's line for a picture the model looked at twice and could not box; the
+# picture's path follows. core.caption_runner decides what happens to it.
+NO_BOXES = "[Boxes] NO_BOXES "

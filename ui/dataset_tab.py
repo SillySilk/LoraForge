@@ -328,6 +328,7 @@ class ImageCard(QWidget):
 
 
 class DatasetTab(QWidget):
+    pictures_removed = Signal(str, int)  # (folder_path, images left): the box step binned some
     dataset_loaded = Signal(str, int)  # (folder_path, image_count)
     characters_changed = Signal()      # per-image cast/chat edited here -> Characters tab resync
     open_characters_requested = Signal()  # "name characters" prompt -> jump to Characters tab
@@ -368,6 +369,7 @@ class DatasetTab(QWidget):
         self._runner.tick.connect(self._on_runner_tick)
         self._runner.stage_started.connect(self._on_stage_started)
         self._runner.stage_done.connect(self._on_stage_done)
+        self._runner.pictures_removed.connect(self._on_pictures_removed)
         self._runner.finished.connect(self._on_caption_finished)
         self._auto_mode = False   # True while the Home pipeline runs the chain headless
         self._start_cancelled = False  # True when the user cancelled the conflict dialog
@@ -1370,6 +1372,7 @@ class DatasetTab(QWidget):
         guarded defensively) the UI is restored and False returned, so start_auto_caption
         never raises into main_window._qr_advance (which shows its own error on False)."""
         self._active_chain = job.chain
+        self._boxes_removed = 0
         self._process_btn.setEnabled(False)
         self._begin_runner_ui()
         try:
@@ -1462,7 +1465,9 @@ class DatasetTab(QWidget):
             c = self._step_status_counts()
             QMessageBox.information(
                 self, "Process complete",
-                f"All steps complete — {c['txt']} caption file(s) built.")
+                f"All steps complete — {c['txt']} caption file(s) built."
+                + (f"\n\n{self._boxes_removed} picture(s) couldn't be boxed and went to the "
+                   "Recycle Bin. The log names them." if self._boxes_removed else ""))
         elif self._caption_stopped:
             QMessageBox.information(
                 self, "Stopped",
@@ -1864,17 +1869,9 @@ class DatasetTab(QWidget):
         stem twin (hero.png + hero.jpg, whose DOUBLE badges change) reloads it."""
         from core import recycle
         p = Path(image_path)
-        # Trash the caption + sidecar files too — UNLESS another image still shares
-        # this stem: the survivor owns the same .txt, and trashing one twin must not
-        # orphan its caption.
-        stem_twins = [f for f in p.parent.iterdir()
-                      if f.is_file() and f.suffix.lower() in SUPPORTED_EXTENSIONS
-                      and f != p and f.stem.lower() == p.stem.lower()]
-        doomed = [p] if stem_twins else [p] + [
-            p.with_suffix(ext) for ext in (".txt", ".tags", ".nl")
-            if p.with_suffix(ext).is_file()]
+        stem_twins = recycle.stem_twins(p)
         try:
-            recycle.to_recycle_bin(doomed)
+            recycle.recycle_picture(p)
         except OSError as e:
             QMessageBox.warning(self, "Delete Failed", f"Could not delete file:\n{e}")
             return
@@ -1882,6 +1879,15 @@ class DatasetTab(QWidget):
             self._load_images()
         else:
             self._drop_card(p.name)
+            self.dataset_loaded.emit(self._folder_path, len(self._image_data))
+
+    def _on_pictures_removed(self, removed: list):
+        """The box step sent pictures to the Recycle Bin. Not announced as a dataset load:
+        that puts the saved settings back, and this can be moments before training."""
+        for path in removed:
+            self._drop_card(Path(path).name)
+        self._boxes_removed = len(removed)
+        self.pictures_removed.emit(self._folder_path, len(self._image_data))
 
     def _drop_card(self, name: str):
         """Remove one image's card and refresh the counts, without rebuilding the gallery."""
@@ -1903,4 +1909,3 @@ class DatasetTab(QWidget):
             f"Set · {set_name} · {count} images" if set_name else "No set loaded")
         self._apply_filter()
         self._refresh_step_status()
-        self.dataset_loaded.emit(self._folder_path, count)

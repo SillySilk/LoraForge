@@ -6,7 +6,9 @@ anyone, so it can run overnight. Each finished picture is saved at once; a rerun
 only what is left. A layout that has no box for a person the user named is not kept:
 it would teach their picture under no name.
 
-Exit 0 when at least half the pictures got their boxes, else 1.
+A picture the model answered about, twice, without usable boxes is reported on a line of
+its own (core.moss_cast.NO_BOXES). Exit 1 only when the model could not be used at all;
+core.caption_runner judges the set as a whole, so one stuck picture is never a failure.
 """
 import argparse
 import importlib.util
@@ -103,14 +105,16 @@ def draft_for(job: dict, ask):
 
 def run(jobs: list, open_backend, failure) -> int:
     """Do every job. `open_backend()` loads the model; `failure` is what it raises."""
+    from core.moss_cast import NO_BOXES
     made, restarts, backend = 0, 0, open_backend()
     try:
         for n, job in enumerate(jobs, 1):
             name = Path(job["image"]).name
-            draft = None
+            draft, answered = None, False
             while True:
                 try:
                     draft = draft_for(job, backend.ask)
+                    answered = True
                 except failure as e:
                     restarts += 1
                     _say(f"[Layout] {e}")
@@ -136,7 +140,9 @@ def run(jobs: list, open_backend, failure) -> int:
                 made += 1
             _say(f"[Boxes] ({n}/{len(jobs)}) {name}: "
                  + (f"{len(draft['items'])} box(es)" if draft else
-                    "no boxes; it will train on its normal caption"))
+                    "no boxes"))
+            if draft is None and answered:
+                _say(NO_BOXES + job["image"])
     finally:
         backend.close()
     return made
@@ -166,7 +172,7 @@ def main() -> int:
         _say(f"[Boxes] ERROR: {e}")
         return 1
     _say(f"[Boxes] Done: {made} of {len(jobs)} picture(s) have box captions.")
-    return 0 if made * 2 >= len(jobs) else 1
+    return 0
 
 
 if __name__ == "__main__":

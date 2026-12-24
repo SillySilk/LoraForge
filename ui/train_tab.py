@@ -310,6 +310,12 @@ class TrainTab(QWidget):
         self._recalculate()
         self._refresh_readiness_summary()
 
+    def set_image_count(self, image_count: int):
+        """The set lost pictures while it was captioned. The chosen steps stand."""
+        self._image_count = image_count
+        self._recalculate()
+        self._refresh_readiness_summary()
+
     def set_environment(self, sdscripts_path: str, dit_path: str, qwen3_path: str,
                         vae_path: str, output_dir: str, model_paths: dict = None):
         """`model_paths` maps a model id to its (dit, text encoder, vae) files; the

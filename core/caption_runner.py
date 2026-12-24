@@ -12,7 +12,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
-from core import af_log, caption_manifest, caption_policy as cp, whos_who
+from core import af_log, caption_manifest, caption_policy as cp, recycle, whos_who
 from core.caption_progress import parse_progress
 from core.dataset_manager import combine_all
 from core.gpu_check import free_vram_mb
@@ -21,6 +21,10 @@ from core.moss_layout_process import MossLayoutSetProcess, layout_model_problem
 from core.settings import AppSettings
 from core.tagger import TaggerProcess
 
+
+# Pictures that can't be boxed go to the Recycle Bin, unless they are more than this
+# share of the set: then the model or the names are likelier at fault than the pictures.
+MAX_BINNED_SHARE = 0.25
 
 VALID_STAGES = ("tag", "describe", "combine", "layout")
 
@@ -145,6 +149,7 @@ class CaptionRunner(QObject):
     tick = Signal(str, int, int, str)   # phase, done, total, filename
     stage_started = Signal(str)         # a stage is launching (model loads come before any tick)
     stage_done = Signal(str)
+    pictures_removed = Signal(list)     # paths sent to the Recycle Bin, before finished
     finished = Signal(bool)
 
     def __init__(self, parent=None):
@@ -270,11 +275,48 @@ class CaptionRunner(QObject):
             self._boxes.start_set(job.sdscripts_path, jobs, job.describe_model_id,
                                   job.describe_cache_dir)
 
+    def _settle_boxes(self) -> bool:
+        """After the box step: send the pictures that can't be boxed to the Recycle Bin.
+        Judged against the whole set, never against this run's share of it: a retry of
+        one stuck picture would otherwise always read as a total failure. False only when
+        most of the set has no boxes."""
+        folder = self._job.dataset_folder
+        total = len(whos_who.pictures(folder))
+        waiting = {j["image"] for j in whos_who.layout_jobs(folder)}
+        if len(waiting) * 2 > total:
+            self._on_log(f"[Boxes] {len(waiting)} of {total} pictures have no boxes. "
+                         f"Nothing was removed.")
+            return False
+        stuck = [p for p in self._boxes.unboxable if p in waiting]
+        if len(stuck) > total * MAX_BINNED_SHARE:
+            self._on_log(f"[Boxes] {len(stuck)} of {total} pictures couldn't be boxed. That "
+                         f"is too many to remove; they train on their normal captions.")
+            return True
+        removed = []
+        for picture in stuck:
+            name = Path(picture).name
+            try:
+                recycle.recycle_picture(picture)
+            except OSError as e:
+                self._on_log(f"[Boxes] couldn't remove {name} ({e}); it trains on its "
+                             f"normal caption.")
+                continue
+            removed.append(picture)
+            self._on_log(f"[Boxes] {name} couldn't be boxed after two tries, so it went to "
+                         f"the Recycle Bin. Check that everyone in its file name is really "
+                         f"in it before putting it back.")
+        if removed:
+            self.pictures_removed.emit(removed)
+        return True
+
     def _step_done(self, stage: str, ok: bool):
         if not self._running or not self._stages or self._stages[0][0] != stage:
             return
         _stage, images = self._stages.pop(0)
         self._cleanup_only_file()
+        if stage == "layout" and ok:
+            ok = self._settle_boxes()
+            images = [i for i in images if Path(i).is_file()]
         if not ok:
             self._running = False
             self.log_line.emit(f"[Caption] {stage} failed — stopping. Completed steps are kept.")

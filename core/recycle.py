@@ -5,6 +5,7 @@ a mis-click can still be undone from the Recycle Bin.
 """
 import ctypes
 from ctypes import wintypes
+from pathlib import Path
 
 _FO_DELETE = 0x0003
 _FOF_SILENT = 0x0004
@@ -24,6 +25,25 @@ class _SHFILEOPSTRUCTW(ctypes.Structure):
         ("hNameMappings", ctypes.c_void_p),
         ("lpszProgressTitle", wintypes.LPCWSTR),
     ]
+
+
+def stem_twins(image) -> list:
+    """Other pictures sharing this one's name (hero.png + hero.jpg), and so its captions."""
+    from core.dataset_manager import SUPPORTED_EXTENSIONS
+    p = Path(image)
+    return [f for f in p.parent.iterdir()
+            if f.is_file() and f.suffix.lower() in SUPPORTED_EXTENSIONS
+            and f != p and f.stem.lower() == p.stem.lower()]
+
+
+def recycle_picture(image) -> None:
+    """A picture and its caption files to the Recycle Bin. The captions stay when a stem
+    twin still needs them. Raises OSError if the shell refuses."""
+    p = Path(image)
+    captions = [] if stem_twins(p) else [
+        p.with_suffix(ext) for ext in (".txt", ".tags", ".nl", ".moss")
+        if p.with_suffix(ext).is_file()]
+    to_recycle_bin([p] + captions)
 
 
 def to_recycle_bin(paths) -> None:

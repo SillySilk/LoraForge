@@ -140,8 +140,128 @@ def test_the_runner_hands_over_the_waiting_pictures(monkeypatch, folder):
     r.finished.connect(ends.append)
     assert r.start(_job(folder, cp.KEEP))
     assert [j["people"][0]["name"] for j in sent[0][1]] == ["Jack", "Jack"]
+    for i in (1, 2):
+        _save_layout(folder, f"Jack_00{i}_Character.png")
     r._boxes.finished.emit(True)
     assert ends == [True]
+
+
+def _save_layout(folder, name):
+    job = next(j for j in ww.layout_jobs(folder) if Path(j["image"]).name == name)
+    out = Path(job["out"])
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({"people": job["mark"], "draft": _draft()}), encoding="utf-8")
+
+
+def _big_set(tmp_path, boxed, total=8):
+    names = [f"Jack_{i:03}_Character.png" for i in range(1, total + 1)]
+    f = _set(tmp_path, *names)
+    for n in names:
+        (tmp_path / n).with_suffix(".txt").write_text("Jack.", encoding="utf-8")
+    ww.scan(f, _Finder())
+    for n in names[:boxed]:
+        _save_layout(f, n)
+    return f, [str(tmp_path / n) for n in names]
+
+
+def _finish_boxes(monkeypatch, folder, unboxable, ok=True, bin_error=None):
+    """Run the box step with a worker that reports `unboxable`; (ends, binned, removed)."""
+    from core import recycle
+    r = CaptionRunner()
+    ends, binned, removed = [], [], []
+
+    def to_bin(paths):
+        if bin_error:
+            raise bin_error
+        for p in paths:
+            binned.append(Path(p).name)
+            Path(p).unlink()
+    monkeypatch.setattr(recycle, "to_recycle_bin", to_bin)
+    monkeypatch.setattr(r._boxes, "start_set", lambda *a: None)
+    r.finished.connect(ends.append)
+    r.pictures_removed.connect(removed.extend)
+    assert r.start(_job(folder, cp.KEEP))
+    r._boxes.unboxable = list(unboxable)
+    r._boxes.finished.emit(ok)
+    return ends, binned, removed
+
+
+def test_a_retry_of_the_one_stuck_picture_bins_it_and_goes_on(monkeypatch, tmp_path):
+    folder, images = _big_set(tmp_path, boxed=7)
+    ends, binned, removed = _finish_boxes(monkeypatch, folder, images[7:])
+    assert ends == [True] and removed == images[7:]
+    assert sorted(binned) == ["Jack_008_Character.png", "Jack_008_Character.txt"]
+    assert ww.layout_jobs(folder) == []
+
+
+def test_many_stuck_pictures_are_kept(monkeypatch, tmp_path):
+    folder, images = _big_set(tmp_path, boxed=5)
+    assert _finish_boxes(monkeypatch, folder, images[5:]) == ([True], [], [])
+
+
+def test_mostly_stuck_sets_still_stop_and_lose_nothing(monkeypatch, tmp_path):
+    folder, images = _big_set(tmp_path, boxed=2)
+    assert _finish_boxes(monkeypatch, folder, images[2:]) == ([False], [], [])
+
+
+def test_a_stopped_worker_bins_nothing(monkeypatch, tmp_path):
+    folder, images = _big_set(tmp_path, boxed=7)
+    assert _finish_boxes(monkeypatch, folder, images[7:], ok=False) == ([False], [], [])
+
+
+def test_a_picture_that_still_has_good_boxes_is_kept(monkeypatch, tmp_path):
+    folder, images = _big_set(tmp_path, boxed=7)
+    ends, binned, removed = _finish_boxes(monkeypatch, folder, images[:1])
+    assert (ends, binned, removed) == ([True], [], [])
+
+
+def test_a_refused_bin_does_not_stop_the_run(monkeypatch, tmp_path):
+    folder, images = _big_set(tmp_path, boxed=7)
+    got = _finish_boxes(monkeypatch, folder, images[7:], bin_error=OSError("no"))
+    assert got == ([True], [], []) and Path(images[7]).is_file()
+
+
+def test_only_a_picture_the_model_answered_about_is_reported(monkeypatch, folder, capsys):
+    from core.moss_cast import NO_BOXES
+    said = lambda: [l for l in capsys.readouterr().out.splitlines() if l.startswith(NO_BOXES)]
+    _run(monkeypatch, folder, [None, None, ValueError("bad")])
+    assert len(said()) == 1
+    _run(monkeypatch, folder, [_Down("x")] * 9)
+    assert said() == []
+
+
+def test_the_worker_collects_reported_pictures():
+    from core.moss_cast import NO_BOXES
+    from core.moss_layout_process import MossLayoutSetProcess
+    p, lines = MossLayoutSetProcess(), []
+    p.log_line.connect(lines.append)
+    p._on_line(NO_BOXES + "C:/set/a b.png")
+    p._on_line("[Boxes] hello")
+    assert p.unboxable == ["C:/set/a b.png"] and lines == ["[Boxes] hello"]
+
+
+def test_a_queued_run_counts_only_the_pictures_left():
+    from core.batch import BatchRunner
+    b = BatchRunner()
+    b._runs, b._idx, b._running = [RunDefinition("n", "d", 8)], 0, True
+    b._captioner.pictures_removed.emit(["d/a.png"])
+    assert b._runs[0].image_count == 7
+
+
+def test_the_gallery_drops_removed_pictures_without_reloading_settings(tmp_path):
+    from ui.main_window import MainWindow
+    w = MainWindow()
+    f, images = _big_set(tmp_path, boxed=0, total=3)
+    tab = w._dataset_tab
+    tab._folder_path = f
+    tab._load_images()
+    w._train_tab._target_steps_spin.setValue(1234)
+    loads = []
+    tab.dataset_loaded.connect(lambda *a: loads.append(a))
+    tab._runner.pictures_removed.emit(images[:1])
+    assert Path(images[0]).name not in tab._cards_by_name and len(tab._cards) == 2
+    assert w._train_tab._image_count == 2 and loads == []
+    assert w._train_tab._target_steps_spin.value() == 1234
 
 
 def test_a_model_that_cannot_place_boxes_is_refused(folder):

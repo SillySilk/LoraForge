@@ -10,7 +10,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Signal
 
-from core.moss_cast import STOP, WHO_IS_WHO
+from core.moss_cast import NO_BOXES, STOP, WHO_IS_WHO
 from utils.proc import apply_no_window
 
 JOYCAPTION_ID = "fancyfeast/llama-joycaption-beta-one-hf-llava"
@@ -135,10 +135,13 @@ class MossLayoutProcess(QObject):
         lines = re.split(r"\r\n|\r|\n", text)     # progress bars redraw with a lone \r
         self._partial = lines.pop()
         for line in lines:
-            if line.startswith(WHO_IS_WHO):
-                self.pick_needed.emit(line[len(WHO_IS_WHO):].strip())
-            elif line.strip():
-                self.log_line.emit(line)
+            self._on_line(line)
+
+    def _on_line(self, line: str):
+        if line.startswith(WHO_IS_WHO):
+            self.pick_needed.emit(line[len(WHO_IS_WHO):].strip())
+        elif line.strip():
+            self.log_line.emit(line)
 
     def answer(self, picks):
         """Let a run waiting at Who's who go on with `picks` ({n: pick}), or stop it (None)."""
@@ -160,10 +163,21 @@ class MossLayoutProcess(QObject):
 class MossLayoutSetProcess(MossLayoutProcess):
     """Box captions for a whole photo set, unattended: scripts/moss_layout_set_run.py."""
 
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.unboxable = []     # pictures this run looked at twice and could not box
+
+    def _on_line(self, line: str):
+        if line.startswith(NO_BOXES):
+            self.unboxable.append(line[len(NO_BOXES):].strip())
+        else:
+            super()._on_line(line)
+
     def start_set(self, sdscripts_path: str, jobs: list, model_id: str = "",
                   cache_dir: str = ""):
         if self.is_running():
             return
+        self.unboxable = []
         import os
         import tempfile
         from core.env import subprocess_python

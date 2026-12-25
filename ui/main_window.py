@@ -1088,9 +1088,9 @@ class MainWindow(QMainWindow):
         has_roster = any(c.token.strip() for c in ch.load(folder).roster)
         if not self._boxes_ready():
             return
-        from core import whos_who
+        from core import named_captions
         captioned = bool(workflow.caption_state(folder).get("done")) and not (
-            self._train_tab.box_captions() and whos_who.layout_jobs(folder))
+            self._train_tab.box_captions() and named_captions.work_left(folder))
         self._qr_phases = quick_run.plan_phases(subject, has_roster, captioned)
         self._home_tab.apply_run_progress({"kind": "reset"})  # zero the bar before each run
         self._switch_tab(4)  # surface the live training log + sample previews

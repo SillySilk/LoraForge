@@ -12,7 +12,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
-from core import af_log, caption_manifest, caption_policy as cp, recycle, whos_who
+from core import af_log, caption_manifest, caption_policy as cp, named_captions, recycle, whos_who
 from core.caption_progress import parse_progress
 from core.dataset_manager import combine_all
 from core.gpu_check import free_vram_mb
@@ -115,11 +115,15 @@ def plan_stages(job: CaptionJob, state) -> list:
                 f"unknown caption stage {stage!r} in job.chain — must be one of "
                 f"{VALID_STAGES}")
     if "layout" in job.chain:
-        # MOSS box captions keep their own record of what is done, so a set whose
-        # captions are finished can still have pictures waiting for boxes.
-        rest = plan_stages(replace(job, chain=[s for s in job.chain if s != "layout"]), state)
+        # Boxes come first: the descriptions are told who they found where. They keep their
+        # own record of what is done, so a set whose captions are finished can still have
+        # pictures waiting for boxes.
+        chain = [s for s in job.chain if s != "layout"]
+        rest = plan_stages(replace(job, chain=chain), state)
+        if job.policy == cp.KEEP:
+            rest = _with_outdated(rest, chain, named_captions.outdated(job.dataset_folder))
         waiting = whos_who.layout_jobs(job.dataset_folder, redo=job.policy == cp.OVERWRITE)
-        return rest + ([("layout", [j["image"] for j in waiting])] if waiting else [])
+        return ([("layout", [j["image"] for j in waiting])] if waiting else []) + rest
     images = cp.images_for(state, job.policy)
     if not images:
         return []
@@ -135,6 +139,19 @@ def plan_stages(job: CaptionJob, state) -> list:
                 out.append((stage, todo))
         return out
     return [(stage, list(images)) for stage in job.chain]
+
+
+def _with_outdated(stages: list, chain: list, outdated: list) -> list:
+    """The planned stages, with the pictures whose people were (re)named since added to
+    the ones that write their descriptions. Their tags don't depend on names."""
+    if not outdated or "describe" not in chain:
+        return stages
+    plan = dict(stages)
+    for stage in ("describe", "combine"):
+        if stage in chain:
+            have = plan.get(stage, [])
+            plan[stage] = have + [i for i in outdated if i not in have]
+    return [(s, plan[s]) for s in chain if plan.get(s)]
 
 
 def _has_sidecar(image: str, ext: str) -> bool:
@@ -250,12 +267,18 @@ class CaptionRunner(QObject):
                 use_onnx=job.tagger_use_onnx,
                 only_file=self._write_only_file(images))
         elif stage == "describe":
+            named = {}
+            if "layout" in job.chain:
+                named["use_boxes"] = True
+                redo = [i for i in named_captions.outdated(job.dataset_folder) if i in images]
+                if redo:
+                    named["redo_file"] = self._write_only_file(redo)
             self._joy.start(sdscripts_path=job.sdscripts_path,
                             image_folder=job.dataset_folder,
                             overwrite=(job.policy == cp.OVERWRITE),
                             model_id=job.describe_model_id,
                             cache_dir=job.describe_cache_dir,
-                            name=job.trigger, subject=job.subject_type)
+                            name=job.trigger, subject=job.subject_type, **named)
         elif stage == "combine":
             written, errors = combine_all(
                 job.dataset_folder, prefix=job.combine_prefix(), order=job.order,
@@ -306,8 +329,16 @@ class CaptionRunner(QObject):
                          f"the Recycle Bin. Check that everyone in its file name is really "
                          f"in it before putting it back.")
         if removed:
+            left = ((s, [i for i in images if i not in removed]) for s, images in self._stages)
+            self._stages = [(s, images) for s, images in left if images]
             self.pictures_removed.emit(removed)
         return True
+
+    def _report_names(self):
+        wrong = named_captions.to_check(self._job.dataset_folder)
+        if wrong:
+            self._on_log(f"[Caption] {len(wrong)} description(s) need a look, their names may "
+                         f"be wrong: " + "; ".join(f"{n} ({why})" for n, why in wrong))
 
     def _step_done(self, stage: str, ok: bool):
         if not self._running or not self._stages or self._stages[0][0] != stage:
@@ -323,5 +354,7 @@ class CaptionRunner(QObject):
             self.finished.emit(False)
             return
         caption_manifest.mark_stage(self._job.dataset_folder, stage, images)
+        if stage == "describe" and "layout" in self._job.chain:
+            self._report_names()
         self.stage_done.emit(stage)
         self._next()

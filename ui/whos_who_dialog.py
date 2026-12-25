@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame, QGridLayou
                                QLabel, QLineEdit, QProgressBar, QPushButton, QScrollArea,
                                QVBoxLayout, QWidget)
 
-from core import whos_who as ww
+from core import named_captions, whos_who as ww
 from core.face_match import FaceFinder, FaceModelError
 
 THUMB = 132
@@ -28,9 +28,12 @@ class _Combo(QComboBox):
         event.ignore()
 
 
-def _thumb(image, box) -> QImage:
-    """A square cut round the face with some of its surroundings, or the whole picture."""
-    if box:
+def _thumb(image, box, face: bool = True) -> QImage:
+    """A square cut round the face with some of its surroundings, all of the box when it is
+    not a face, or the whole picture."""
+    if box and not face:
+        image = image.crop(tuple(int(v) for v in box))
+    elif box:
         x1, y1, x2, y2 = box
         half = max(x2 - x1, y2 - y1) * 0.9
         cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
@@ -42,9 +45,16 @@ def _thumb(image, box) -> QImage:
                   QImage.Format_RGB888).copy()
 
 
+def _spots(pic: dict) -> list:
+    """What a picture's tiles are about: each face, each person boxed without a face, or
+    the whole picture when neither was found."""
+    return ([("faces", i) for i in range(len(pic["faces"]))]
+            + [("unseen", i) for i in range(len(pic.get("unseen", ())))]) or [("whole", 0)]
+
+
 class _Scan(QThread):
     progress = Signal(int, int)
-    thumbs = Signal(str, str, list)     # picture id, path, one QImage per face (or the whole)
+    thumbs = Signal(str, str, list)     # picture id, path, one QImage per tile, see _spots
     failed = Signal(str)
 
     def __init__(self, folder: str, pack: str, parent=None):
@@ -63,8 +73,10 @@ class _Scan(QThread):
                 pid = ww.picture_id(path)
                 with Image.open(path) as im:
                     im = im.convert("RGB")
-                    boxes = [f["box"] for f in data["pictures"][pid]["faces"]] or [None]
-                    self.thumbs.emit(pid, path, [_thumb(im, b) for b in boxes])
+                    pic = data["pictures"][pid]
+                    self.thumbs.emit(pid, path, [
+                        _thumb(im, pic[kind][i]["box"] if kind != "whole" else None,
+                               kind == "faces") for kind, i in _spots(pic)])
         except (FaceModelError, OSError, ValueError) as e:
             self.failed.emit(str(e))
 
@@ -72,9 +84,9 @@ class _Scan(QThread):
 class _Tile(QFrame):
     answered = Signal()
 
-    def __init__(self, pid: str, index, path: str, image: QImage):
+    def __init__(self, pid: str, spot: tuple, path: str, image: QImage):
         super().__init__()
-        self.pid, self.index = pid, index      # index None = the picture has no usable face
+        self.pid, (self.kind, self.index) = pid, spot
         self.setObjectName("af_card")
         col = QVBoxLayout(self)
         col.setContentsMargins(8, 8, 8, 8)
@@ -100,7 +112,7 @@ class _Tile(QFrame):
             self._combo.addItem(n, n)
         self._combo.addItem(_SOMEONE_ELSE, ww.NOBODY)
         self._combo.setCurrentIndex(max(0, self._combo.findData(name)) if name is not None else 0)
-        self._note.setText(_HOW[how] + ("" if self.index is not None else ", no face seen"))
+        self._note.setText(_HOW[how] + ("" if self.kind == "faces" else ", no face seen"))
 
     def answer(self):
         return self._combo.currentData()
@@ -122,7 +134,8 @@ class WhosWhoDialog(QDialog):
         self._switch.toggled.connect(self.boxes_toggled)
         about = QLabel("Name each person in a few photos and the rest are matched by face. "
                        "Anyone left unnamed is described from the picture, never guessed. "
-                       "Boxes are made after the normal captions, which stay as they are.")
+                       "People the boxes find without a face show up here afterwards. Name one "
+                       "and that picture's boxes and description are redone next time.")
         about.setObjectName("af_marker")
         about.setWordWrap(True)
 
@@ -194,9 +207,8 @@ class WhosWhoDialog(QDialog):
             if not self._data["people"] and self._trigger:
                 self._data["people"].append({"name": self._trigger, "description": ""})
             self._show_people()
-        faces = self._data["pictures"][pid]["faces"]
-        for i, image in enumerate(images):
-            tile = _Tile(pid, i if faces else None, path, image)
+        for spot, image in zip(_spots(self._data["pictures"][pid]), images):
+            tile = _Tile(pid, spot, path, image)
             tile.answered.connect(lambda t=tile: self._on_answer(t))
             self._tiles.append(tile)
 
@@ -273,10 +285,10 @@ class WhosWhoDialog(QDialog):
     # ---- faces ----
     def _on_answer(self, tile: _Tile):
         pic = self._data["pictures"][tile.pid]
-        if tile.index is None:
+        if tile.kind == "whole":
             pic["whole"] = tile.answer()
         else:
-            pic["faces"][tile.index]["name"] = tile.answer()
+            pic[tile.kind][tile.index]["name"] = tile.answer()
         self.refresh()
 
     def refresh(self):
@@ -286,7 +298,10 @@ class WhosWhoDialog(QDialog):
         self._waiting = set()
         for t in self._tiles:
             pic = self._data["pictures"][t.pid]
-            if t.index is not None:
+            if t.kind == "unseen":
+                name = pic["unseen"][t.index]["name"]
+                how = ww.UNSURE if name is None else ww.YOU
+            elif t.kind == "faces":
                 a = answers[t.pid][t.index]
                 name, how = (None if a.how == ww.UNSURE else a.name), a.how
             else:
@@ -303,9 +318,13 @@ class WhosWhoDialog(QDialog):
                              + (f"{len(self._waiting)} need you." if self._waiting
                                 else "Nothing needs you."))
         lost = self._trigger and names and self._trigger.lower() not in (x.lower() for x in names)
-        self._warning.setText(
-            f"Nobody here is called {self._trigger}, this LoRA's trigger word." if lost
-            and len(names) == 1 else "")
+        warn = [f"Nobody here is called {self._trigger}, this LoRA's trigger word."] if lost \
+            and len(names) == 1 else []
+        check = named_captions.to_check(self._folder)
+        if check:
+            warn.append("Descriptions whose names may be wrong: "
+                        + "; ".join(f"{n} ({why})" for n, why in check) + ".")
+        self._warning.setText("\n".join(warn))
         self._warning.setVisible(bool(self._warning.text()))
         self._lay_out()
 

@@ -113,11 +113,13 @@ def text_read_prompt(words: str) -> str:
             '{"text": "the exact words"}, or {"text": ""} if there is no writing.')
 
 
-def find_prompt(notes: str = "") -> str:
-    """The find prompt, with the notes from the look-over when there are any."""
+def find_prompt(notes: str = "", hint: str = "") -> str:
+    """The find prompt, with the notes from the look-over when there are any, and what is
+    known about the picture already (core.whos_who.face_hint)."""
+    base = f"{FIND_PROMPT}\n\n{hint}" if hint else FIND_PROMPT
     if not notes:
-        return FIND_PROMPT
-    return (FIND_PROMPT + "\n\nNotes from a first look at the image, to help you miss "
+        return base
+    return (base + "\n\nNotes from a first look at the image, to help you miss "
             "nothing; trust the image where they differ:\n" + notes)
 
 
@@ -912,12 +914,14 @@ def _apply_picks(pick, names: dict, boxes: dict) -> dict:
     return {keys[i]: p for i, p in picks.items()}
 
 
-def make_layout(image, ask, omit=frozenset(), log=print, think_find=False, pick=None):
+def make_layout(image, ask, omit=frozenset(), log=print, think_find=False, pick=None,
+                hint=""):
     """The two passes: find and box things, then describe each box and the whole
     picture. `ask(image, prompt, max_tokens) -> str` is the describe model; `omit` holds
     OMIT_KEYS to leave out. With `think_find` the model first notes who and what is in
     the picture, and places the boxes from those notes. Returns a valid draft, or None
-    with the reason logged; boxes are never made up."""
+    with the reason logged; boxes are never made up. `hint` goes to the passes that look for
+    people."""
     from core.caption_clean import clean_caption
 
     omit = frozenset(omit)
@@ -931,10 +935,11 @@ def make_layout(image, ask, omit=frozenset(), log=print, think_find=False, pick=
         notes = ""
         if think_find:
             log("[Layout] looking the picture over before finding boxes…")
-            notes = _strip_thinking(ask(image, NOTES_PROMPT, NOTES_TOKENS)).strip()
+            notes = _strip_thinking(ask(
+                image, f"{NOTES_PROMPT}\n\n{hint}" if hint else NOTES_PROMPT, NOTES_TOKENS)).strip()
             log(f"[Layout] noted:\n{notes}" if notes else
                 "[Layout] the model gave no notes; finding boxes without them.")
-        reply = ask(image, find_prompt(notes), FIND_TOKENS)
+        reply = ask(image, find_prompt(notes, hint), FIND_TOKENS)
         found = parse_find_reply(reply)
     except LayoutError as e:
         log(f"[Layout] the find pass failed: {e}")
@@ -1067,7 +1072,7 @@ def parse_canvas_reply(text: str) -> str:
 
 
 def layout_for(image, ask, canvas: str = "auto", omit=frozenset(), log=print,
-               think_find: bool = False, pick=None):
+               think_find: bool = False, pick=None, hint: str = ""):
     """The layout for a picture of any kind. With canvas "auto" the model says first whether
     it is a single scene, a multi-panel page or a collage; otherwise that is taken as given.
     Panels and collages go to core.moss_panels."""
@@ -1078,8 +1083,10 @@ def layout_for(image, ask, canvas: str = "auto", omit=frozenset(), log=print,
         raise ValueError(f"unknown canvas {canvas!r}; expected auto or one of {CANVASES}")
     if canvas in ("multi_panel", "collage"):
         from core.moss_panels import make_panel_layout
-        return make_panel_layout(image, ask, canvas, omit=omit, log=log, pick=pick)
-    draft = make_layout(image, ask, omit=omit, log=log, think_find=think_find, pick=pick)
+        return make_panel_layout(image, ask, canvas, omit=omit, log=log, pick=pick,
+                                 think_find=think_find, hint=hint)
+    draft = make_layout(image, ask, omit=omit, log=log, think_find=think_find, pick=pick,
+                        hint=hint)
     if draft is not None:
         draft["summary"]["canvas"] = "single"
     return draft

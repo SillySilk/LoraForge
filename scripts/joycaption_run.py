@@ -134,6 +134,40 @@ def image_data_url(path, longest: int = 1536) -> str:
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
 
 
+def caption_image(img, args, cast, characters, ask, everyone) -> str:
+    """One picture's description, "" when the model gave none. `ask(prompt, max_tokens)`
+    returns the raw reply. With --use_boxes the prompt says who is where, and the names in
+    the reply are checked (core/named_captions.py)."""
+    from core import named_captions
+    from core.caption_clean import clean_caption
+    who = []
+    if args.use_boxes and characters.name_kind(img.name, args.subject) == "Character":
+        who = named_captions.who_for(img)
+        if not who:
+            log(f"[Describe] {img.name} has no boxes, so its names can't be placed.")
+    if who:
+        # Room for several people; a cut-off reply would lose the last one's name.
+        caption, wrong = named_captions.describe(
+            lambda prompt: clean_caption(ask(prompt, max(args.max_new_tokens, 512))),
+            args.prompt, who, everyone)
+    else:
+        caption, wrong = clean_caption(ask(characters.describe_prompt_for_image(
+            args.prompt, cast, img.name, trigger=args.name, subject=args.subject),
+            args.max_new_tokens)), []
+    if caption:
+        img.with_suffix(args.ext).write_text(caption, encoding="utf-8")
+        named_captions.record(img, who, wrong)
+        if wrong:
+            log(f"[Describe] CHECK {img.name}: {'; '.join(wrong)}.")
+    return caption
+
+
+def everyone_in(args, folder) -> list:
+    """Every name in the set, to catch one used for the wrong picture."""
+    from core import whos_who
+    return whos_who.person_names(whos_who.load(str(folder))) if args.use_boxes else []
+
+
 def run_gguf(args, todo, cast, characters) -> int:
     """Caption `todo` with a local GGUF through a private llama.cpp server: load the
     model once, then send each image. Writes the same sidecars and log lines as the
@@ -146,7 +180,6 @@ def run_gguf(args, todo, cast, characters) -> int:
     root = str(Path(__file__).resolve().parents[1])
     if root not in sys.path:
         sys.path.append(root)
-    from core.caption_clean import clean_caption
     from core.describe_models import gguf_problem, gguf_server_command
 
     problem = gguf_problem(args.gguf_model, args.gguf_mmproj)
@@ -194,10 +227,9 @@ def run_gguf(args, todo, cast, characters) -> int:
     done = 0
     try:
         think = gguf_thinking(gguf_template(base))
+        everyone = everyone_in(args, args.image_folder)
         for img in todo:
-            try:
-                prompt = characters.describe_prompt_for_image(
-                    args.prompt, cast, img.name, trigger=args.name, subject=args.subject)
+            def ask(prompt, max_tokens, img=img):
                 body = {
                     "messages": [
                         {"role": "system", "content": "You are a helpful image captioner."},
@@ -207,7 +239,7 @@ def run_gguf(args, todo, cast, characters) -> int:
                     ],
                     # Fast enough that a long caption is affordable; 256 cut long
                     # prose off mid-sentence.
-                    "max_tokens": max(args.max_new_tokens, 512) + think["extra_tokens"],
+                    "max_tokens": max(max_tokens, 512) + think["extra_tokens"],
                     "temperature": 0.6,
                     "top_p": 0.9,
                     # A hidden reasoning block would eat the token budget before the
@@ -219,12 +251,13 @@ def run_gguf(args, todo, cast, characters) -> int:
                     headers={"Content-Type": "application/json"})
                 with urllib.request.urlopen(req, timeout=args.max_time + 60) as r:
                     reply = json.loads(r.read().decode("utf-8"))
-                raw = reply["choices"][0]["message"].get("content") or ""
-                caption = clean_caption(raw)
+                return reply["choices"][0]["message"].get("content") or ""
+
+            try:
+                caption = caption_image(img, args, cast, characters, ask, everyone)
                 if not caption:
                     log(f"[Describe] SKIP {img.name}: no caption produced.")
                     continue
-                img.with_suffix(args.ext).write_text(caption, encoding="utf-8")
                 done += 1
                 log(f"[Describe] ({done}/{len(todo)}) {img.name}: {caption[:60]}…")
             except Exception as e:
@@ -299,6 +332,10 @@ def main():
                         help="max seconds to spend generating one caption before moving on")
     parser.add_argument("--no_4bit", action="store_true",
                         help="disable 4-bit quantized loading (use full bf16)")
+    parser.add_argument("--use_boxes", action="store_true",
+                        help="tell the model who is where, from the set's box layouts")
+    parser.add_argument("--redo_file", default="",
+                        help="a text file of pictures to describe again, one path per line")
     parser.add_argument("--gguf_model", default="",
                         help="a local .gguf model; runs through llama.cpp instead of transformers")
     parser.add_argument("--gguf_mmproj", default="", help="the GGUF model's vision (mmproj) file")
@@ -320,9 +357,12 @@ def main():
 
     # Decide which images need captioning before loading the heavy model.
     todo = []
+    redo = {Path(p).name for p in Path(args.redo_file).read_text(encoding="utf-8").splitlines()
+            } if args.redo_file else set()
     for img in images:
         sidecar = img.with_suffix(args.ext)
-        if sidecar.is_file() and sidecar.read_text(encoding="utf-8").strip() and not args.overwrite:
+        if sidecar.is_file() and sidecar.read_text(encoding="utf-8").strip() and not (
+                args.overwrite or img.name in redo):
             continue
         todo.append(img)
 
@@ -419,7 +459,6 @@ def main():
         log("[Describe] Full detail is in logs/caption.log.")
         return 1
 
-    from core.caption_clean import clean_caption
     log(f"[Describe] Model ready on {device} ({'4-bit' if loaded_4bit else 'bf16'}). "
         f"Captioning {len(todo)} image(s)…")
 
@@ -428,9 +467,7 @@ def main():
     # processor finds an image with no slot for it.
     structured = getattr(model.config, "model_type", "") != "llava"
 
-    def convo_for(img):
-        prompt = characters.describe_prompt_for_image(
-            args.prompt, cast, img.name, trigger=args.name, subject=args.subject)
+    def convo_for(prompt):
         user = ([{"type": "image"}, {"type": "text", "text": prompt}]
                 if structured else prompt)
         convo = [
@@ -443,9 +480,10 @@ def main():
                                              enable_thinking=False)
 
     done = 0
+    everyone = everyone_in(args, folder)
     for img in todo:
-        try:
-            convo_string = convo_for(img)
+        def ask(prompt, max_tokens, img=img):
+            convo_string = convo_for(prompt)
             image = Image.open(img).convert("RGB")
             inputs = processor(text=[convo_string], images=[image], return_tensors="pt").to(device)
             if "pixel_values" in inputs:
@@ -453,21 +491,22 @@ def main():
             with torch.no_grad():
                 generate_ids = model.generate(
                     **inputs,
-                    max_new_tokens=args.max_new_tokens,
+                    max_new_tokens=max_tokens,
                     do_sample=True,
                     temperature=0.6,
                     top_p=0.9,
                     max_time=args.max_time,  # hard cap per image so one never stalls the batch
                 )[0]
             generate_ids = generate_ids[inputs["input_ids"].shape[1]:]
-            caption = processor.tokenizer.decode(
+            return processor.tokenizer.decode(
                 generate_ids, skip_special_tokens=True, clean_up_tokenization_spaces=False
             ).strip()
-            caption = clean_caption(caption)
+
+        try:
+            caption = caption_image(img, args, cast, characters, ask, everyone)
             if not caption:
                 log(f"[Describe] SKIP {img.name}: no caption produced (hit {args.max_time:.0f}s cap?).")
                 continue
-            img.with_suffix(args.ext).write_text(caption, encoding="utf-8")
             done += 1
             log(f"[Describe] ({done}/{len(todo)}) {img.name}: {caption[:60]}…")
         except Exception as e:

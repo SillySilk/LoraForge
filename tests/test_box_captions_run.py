@@ -60,8 +60,9 @@ def _layout(answers):
     """A stand-in for layout_for: each call takes the next answer."""
     calls = []
 
-    def fake(image, ask, omit=(), log=None, think_find=False, pick=None):
-        calls.append(think_find)
+    def fake(image, ask, omit=(), log=None, think_find=False, pick=None, hint=""):
+        assert think_find
+        calls.append(hint)
         a = answers.pop(0)
         if isinstance(a, Exception):
             raise a
@@ -90,7 +91,8 @@ def test_every_picture_is_saved_as_it_finishes(monkeypatch, folder, capsys):
 def test_a_layout_that_loses_a_named_person_is_not_kept(monkeypatch, folder):
     away = lambda pick: pick([{"n": 1, "name": "Man", "bbox": [1200, 900, 1280, 960]}])
     made, calls, _ = _run(monkeypatch, folder, [away, away, _draft("Man"), _draft()])
-    assert made == 1 and calls == [False, True, False, True]
+    assert made == 1 and len(calls) == 4
+    assert "earlier try" not in calls[0] and "no box was found" in calls[1]
     assert len(ww.layout_jobs(folder)) == 1
 
 
@@ -119,18 +121,42 @@ def test_text_keeps_its_box_only_when_it_is_really_there():
     assert [i.get("text") for i in got["items"]] == ['"EXIT"', None]
 
 
+def test_a_missed_stranger_gets_another_try_but_never_fails_the_picture(monkeypatch, folder):
+    job = {**ww.layout_jobs(folder)[0], "strangers": [[500, 10, 550, 70]]}
+    jack = [{"n": 1, "name": "Man1", "bbox": [0, 0, 640, 960]}]
+    both = jack + [{"n": 2, "name": "Man2", "bbox": [700, 0, 1280, 960]}]
+
+    def sees(found):
+        def layout(pick):
+            pick(found)
+            return {"summary": {"caption": "A room.\nJack: They wear a suit.\nMan2 is bald."},
+                    "items": [{"label": "character", "caption": "Jack"}]}
+        return layout
+    monkeypatch.setattr("core.moss_layout.canvas_size", lambda w, h: (1280, 960))
+    fake, calls = _layout([sees(jack), sees(both)])
+    monkeypatch.setattr(moss_layout, "layout_for", fake)
+    _draft_, who = script.draft_for(job, None)
+    assert [(p["name"], p["label"], p["face"]) for p in who] == [("Jack", "", True), ("", "Man2", True)]
+    assert who[0]["looks"] == "They wear a suit." and who[1]["looks"] == "Man2 is bald."
+    assert "no box of their own" in calls[1]
+    fake, calls = _layout([sees(jack)] * 3)            # a face in a picture on the wall
+    monkeypatch.setattr(moss_layout, "layout_for", fake)
+    draft, who = script.draft_for(job, None)
+    assert draft and [p["name"] for p in who] == ["Jack"] and len(calls) == 2
+
+
 # ---- the caption chain and the queue ------------------------------------------
 
 def _job(folder, policy):
     return CaptionJob(dataset_folder=folder, sdscripts_path="s", policy=policy,
-                      chain=["describe", "combine", "layout"])
+                      chain=["layout", "describe", "combine"])
 
 
 def test_a_captioned_set_still_gets_its_boxes(folder):
     stages = plan_stages(_job(folder, cp.KEEP), cp.scan(folder))
     assert [s for s, _ in stages] == ["layout"] and len(stages[0][1]) == 2
     stages = plan_stages(_job(folder, cp.OVERWRITE), cp.scan(folder))
-    assert [s for s, _ in stages] == ["describe", "combine", "layout"]
+    assert [s for s, _ in stages] == ["layout", "describe", "combine"]
 
 
 def test_the_runner_hands_over_the_waiting_pictures(monkeypatch, folder):
@@ -146,11 +172,15 @@ def test_the_runner_hands_over_the_waiting_pictures(monkeypatch, folder):
     assert ends == [True]
 
 
+WHO = [{"name": "Jack", "label": "", "face": True, "box": [0, 0, 500, 1000],
+        "where": "Left side of the image.", "looks": "They wear a suit."}]
+
+
 def _save_layout(folder, name):
     job = next(j for j in ww.layout_jobs(folder) if Path(j["image"]).name == name)
     out = Path(job["out"])
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps({"people": job["mark"], "draft": _draft()}), encoding="utf-8")
+    out.write_text(json.dumps({"people": job["mark"], "draft": _draft(), "who": WHO}), encoding="utf-8")
 
 
 def _big_set(tmp_path, boxed, total=8):
@@ -192,6 +222,20 @@ def test_a_retry_of_the_one_stuck_picture_bins_it_and_goes_on(monkeypatch, tmp_p
     assert ends == [True] and removed == images[7:]
     assert sorted(binned) == ["Jack_008_Character.png", "Jack_008_Character.txt"]
     assert ww.layout_jobs(folder) == []
+
+
+def test_a_binned_picture_is_left_out_of_the_later_steps(monkeypatch, tmp_path):
+    from core import recycle
+    folder, images = _big_set(tmp_path, boxed=7)
+    monkeypatch.setattr(recycle, "to_recycle_bin", lambda paths: [Path(p).unlink() for p in paths])
+    r, job = CaptionRunner(), _job(folder, cp.OVERWRITE)
+    monkeypatch.setattr(r._boxes, "start_set", lambda *a: None)
+    monkeypatch.setattr(r._joy, "start", lambda **kw: None)
+    assert r.start(job)
+    r._boxes.unboxable = images[7:]
+    r._boxes.finished.emit(True)
+    assert [(s, len(i)) for s, i in r._stages] == [("describe", 7), ("combine", 7)]
+    r.stop()
 
 
 def test_many_stuck_pictures_are_kept(monkeypatch, tmp_path):
@@ -276,7 +320,7 @@ def test_a_model_that_cannot_place_boxes_is_refused(folder):
 
 def test_only_moss_runs_use_boxes():
     chain = lambda **kw: RunDefinition("n", "d", 3, **kw).to_caption_job("s", "", cp.KEEP).chain
-    assert chain(model="moss", box_captions=True)[-1] == "layout"
+    assert chain(model="moss", box_captions=True)[0] == "layout"
     assert "layout" not in chain(model="moss")
     assert "layout" not in chain(model="anima", box_captions=True)
     assert RunDefinition.from_dict({"lora_name": "n", "dataset_folder": "d",
@@ -289,6 +333,33 @@ def _wait(dialog):
     dialog._scan.wait()
     _app.processEvents()
     _app.processEvents()
+
+
+def test_someone_boxed_without_a_face_can_be_named(monkeypatch, tmp_path):
+    from ui import whos_who_dialog as wd
+    f = _set(tmp_path, "Jack_001_Character.png")
+    ww.scan(f, _Finder())
+    job = ww.layout_jobs(f)[0]
+    back = {"name": "", "label": "Man2", "face": False, "box": [500, 0, 1000, 1000],
+            "where": "Right side of the image.", "looks": ""}
+    out = Path(job["out"])
+    out.parent.mkdir(parents=True)
+    out.write_text(json.dumps({"people": job["mark"], "draft": _draft(), "who": WHO + [back]}))
+    assert ww.layout_jobs(f) == []
+    monkeypatch.setattr(wd, "FaceFinder", lambda pack: _Finder())
+    d = wd.WhosWhoDialog(f, "", True)
+    _wait(d)
+    d._data["people"].append({"name": "Janet", "description": ""})
+    d.refresh()
+    tile = next(t for t in d._tiles if t.kind == "unseen")
+    assert d._waiting == {tile}
+    tile._combo.setCurrentIndex(tile._combo.findData("Janet"))
+    tile._combo.activated.emit(0)
+    assert not d._waiting
+    d.close()
+    people = ww.layout_jobs(f)[0]["people"]            # so its boxes are made again
+    assert [p["name"] for p in people] == ["Jack", "Janet"]
+    assert people[1]["spot"] == [320.0, 0.0, 640.0, 480.0]
 
 
 def test_naming_a_face_is_saved_at_once(monkeypatch, tmp_path):
@@ -320,7 +391,7 @@ def test_home_shows_boxes_only_for_moss():
     assert w._home_tab._stage_chips["layout"].isHidden()
     w._train_tab.set_box_captions(True)
     assert not w._home_tab._stage_chips["layout"].isHidden()
-    assert w._dataset_tab._build_process_chain()[-1] == "layout"
+    assert w._dataset_tab._build_process_chain()[0] == "layout"
     w._train_tab.set_model("anima")
     assert w._home_tab._whos_who_btn.isHidden()
     assert "layout" not in w._dataset_tab._build_process_chain()

@@ -259,6 +259,9 @@ def combine_all(folder_path: str, prefix: str = "", order: str = "nl_first",
     if only is not None:
         allowed = {Path(p).name for p in only}
         images = [i for i in images if i.name in allowed]
+    # People the description names (Who's who) may be missing from the file name.
+    from core import named_captions
+    told, built = named_captions.load(folder), []
     for img in images:
         nl = read_sidecar(str(img), NL_EXT) if "nl" in sources else ""
         tags = read_sidecar(str(img), TAGS_EXT) if "tags" in sources else ""
@@ -271,13 +274,19 @@ def combine_all(folder_path: str, prefix: str = "", order: str = "nl_first",
         if chars is not None:
             from core import characters as _ch
             toks = _ch.explicit_tokens_for_image(chars, img.name)
+            if "nl" in sources:
+                toks = list(toks) + [n for n in named_captions.names_told(folder, img, told)
+                                     if n not in toks]
             anchor = (chars.style_anchor or "").strip()
             lead = ", ".join(list(toks) + ([anchor] if anchor else []))
         merged = combine_caption(nl, tags, prefix=prefix, order=order, lead=lead, rules=rules)
         if save_caption(str(img.with_suffix(".txt")), merged):
             written += 1
+            built.append(img)
         else:
             errors += 1
+    if told:
+        named_captions.note_captions(folder, built)
     return written, errors
 
 

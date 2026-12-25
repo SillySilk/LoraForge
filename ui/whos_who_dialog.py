@@ -145,8 +145,10 @@ class WhosWhoDialog(QDialog):
         add.clicked.connect(self._add_person)
         self._warning = QLabel()
         self._warning.setWordWrap(True)
+        self._warning.setTextFormat(Qt.PlainText)     # these show text from dataset files
 
         self._status = QLabel("Looking for faces…")
+        self._status.setTextFormat(Qt.PlainText)
         self._bar = QProgressBar()
         self._bar.setTextVisible(False)
         self._only = QCheckBox("Only show what needs me")

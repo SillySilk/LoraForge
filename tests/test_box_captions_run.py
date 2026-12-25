@@ -407,3 +407,17 @@ def test_home_stops_before_an_unattended_run_nobody_is_named_for(tmp_path):
     assert w._boxes_ready() is False
     w._train_tab.set_box_captions(False)
     assert w._boxes_ready() is True
+
+
+def test_text_from_a_dataset_is_never_shown_as_markup(tmp_path):
+    from PySide6.QtCore import Qt
+    from ui.main_window import MainWindow
+    from ui.whos_who_dialog import WhosWhoDialog
+    w, bad = MainWindow(), '<img src="//host/x.png"><b>hi</b>'
+    for log in (w._dataset_tab._tagger_log, w._batch_tab._log):
+        log.append(bad)
+        assert bad in log.toPlainText()
+    d = WhosWhoDialog(str(tmp_path), "", False)
+    _wait(d)
+    assert d._warning.textFormat() == d._status.textFormat() == Qt.PlainText
+    d.close()

@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.plain_log import PlainLog
 from core import characters as characters_mod
 from core import caption_policy as cp
 from core import named_captions
@@ -625,10 +626,8 @@ class DatasetTab(QWidget):
         self._hsplit.setCollapsible(0, False)
 
         # ---- Content (above) | captioning log (below), draggable ----
-        self._tagger_log = QTextEdit()
-        self._tagger_log.setReadOnly(True)
+        self._tagger_log = PlainLog()
         self._tagger_log.setPlaceholderText("Captioning output will appear here…")
-        self._tagger_log.setObjectName("log_output")
         self._tagger_log.setVisible(False)
 
         self._vsplit = QSplitter(Qt.Vertical)

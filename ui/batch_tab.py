@@ -11,11 +11,11 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
-    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
+from ui.plain_log import PlainLog
 from core import models
 from core.batch import BatchRunner, save_queue, load_queue, RUNNING, DONE, FAILED, TRAINING
 from core.batch_status import StatusWriter, default_status_path
@@ -139,9 +139,7 @@ class BatchTab(QWidget):
         run_row.addStretch()
         layout.addLayout(run_row)
 
-        self._log = QTextEdit()
-        self._log.setReadOnly(True)
-        self._log.setObjectName("log_output")
+        self._log = PlainLog()
         self._log.setFixedHeight(140)
         layout.addWidget(self._log)
 

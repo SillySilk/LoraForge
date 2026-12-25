@@ -59,7 +59,7 @@ class Picker:
                                      self.job.get("strangers", ()), others)
         if self.placed.missing():
             raise Unplaced(", ".join(self.placed.missing()))
-        doubts = whos_who.box_doubts(found, self.placed, others)
+        doubts = whos_who.box_doubts(found, self.placed, self.canvas, others)
         if self.allow is not None and len(doubts) > self.allow:
             raise Doubtful(doubts)
         return self.placed.picks()

@@ -163,8 +163,9 @@ def combine_caption(nl: str, tags: str, prefix: str = "", order: str = "nl_first
 
     `lead` carries high-priority tokens (per-image character names, then the style anchor)
     that must lead the caption right after the trigger prefix. Lead tokens are de-duplicated
-    and any copy already sitting in nl/tags is removed so the token is hoisted to the front
-    rather than duplicated — keeping the result idempotent across re-combines.
+    and any copy among the tags, or at the very start of the prose, is removed so the token is
+    hoisted to the front rather than duplicated. Inside the prose a name between commas is
+    part of a sentence ("Jack, a man with brown hair, is...") and stays.
 
     `rules`, if given, is a list of (find, replace) pairs (see core.caption_rules) applied to
     the nl/tags BODY only, before prefix/lead are ever prepended — a rule can never delete the
@@ -190,7 +191,17 @@ def combine_caption(nl: str, tags: str, prefix: str = "", order: str = "nl_first
         kept = [t for t in (x.strip() for x in seg.split(",")) if t and t.lower() not in seen]
         return ", ".join(kept)
 
-    nl, tags = _strip_lead(nl), _strip_lead(tags)
+    def _strip_start(prose: str) -> str:
+        while True:
+            first, comma, rest = prose.partition(",")
+            rest = rest.strip()
+            # "Jack, Janet, and Krissy stand" is a sentence, not a list of tokens.
+            if not comma or first.strip().lower() not in seen or any(
+                    part.strip().lower().startswith("and ") for part in rest.split(",")[:3]):
+                return prose
+            prose = rest
+
+    nl, tags = _strip_start(nl), _strip_lead(tags)
     body_parts = [tags, nl] if order == "tags_first" else [nl, tags]
 
     parts = [p for p in ([prefix, ", ".join(lead_tokens)] + body_parts) if p]

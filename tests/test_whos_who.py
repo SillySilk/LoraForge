@@ -142,7 +142,8 @@ def test_someone_named_from_behind_goes_to_the_box_they_were_found_in():
 
 def test_boxes_that_miss_or_merge_people_are_doubted():
     doubts = lambda found, people, strangers=(), others=0: ww.box_doubts(
-        found, ww.place(found, people, (640, 480), (640, 480), strangers, others), others)
+        found, ww.place(found, people, (640, 480), (640, 480), strangers, others),
+        (640, 480), others)
     jack, janet = _person("Jack", [80, 50, 120, 90]), _person("Janet", [400, 50, 440, 90])
     apart = _found([0, 0, 200, 480], [300, 0, 600, 480])
     assert doubts(apart, [jack, janet]) == []

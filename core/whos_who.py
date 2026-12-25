@@ -392,21 +392,24 @@ def place_people(found: list, people: list, size, canvas, strangers=(), others: 
     return placed.picks(), placed.missing()
 
 
-def box_doubts(found: list, placed: Placed, others: int = 0) -> list:
+def box_doubts(found: list, placed: Placed, canvas, others: int = 0) -> list:
     """Signs that the boxes missed or merged someone, in words for another try. None of
     them is proof (a face may be a photo on the wall), so none may fail a picture."""
     boxes = {f["n"]: f["bbox"] for f in found if f.get("bbox")}
     if len(boxes) < len(found):
         return []            # panels and collages carry no plain boxes to judge
     out = []
+    spot = lambda b: str([round(v * 1000 / s) for v, s in zip(b, tuple(canvas) * 2)])
     for i in range(len(placed.people), len(placed.faces)):
         if i not in placed.owner:
-            out.append("a person whose face can be seen has no box of their own")
+            out.append(f"the person whose face is at {spot(placed.faces[i])} has no box of "
+                       f"their own")
     for i, n in placed.owner.items():
         for m, box in boxes.items():
             if m != n and placed.faces[i] and _holds(box, placed.faces[i]) \
                     and _share(boxes[n], box) >= SWALLOWED:
-                out.append("one person's box also takes in most of another person")
+                out.append(f"the box {spot(box)} also takes in most of another person, whose "
+                           f"face is at {spot(placed.faces[i])}: box only the one it is for")
     strangers = len(placed.faces) - len(placed.people)
     known = len(placed.people) + max(others, strangers)
     if len(found) < known and not out:

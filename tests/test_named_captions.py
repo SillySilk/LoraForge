@@ -145,3 +145,12 @@ def test_the_runner_tells_the_describe_step(monkeypatch, folder):
     r._boxes.finished.emit(True)
     assert sent == [(True, 2)]
     r.stop()
+
+
+def test_names_inside_a_sentence_survive_combining():
+    from core.dataset_manager import combine_caption
+    go = lambda nl: combine_caption(nl, "", lead="Jack, Janet")
+    said = "Three people, Jack, Bob, and Janet, talk. The man, Jack, is tall."
+    assert go(said) == "Jack, Janet, " + said
+    assert go("Jack, a tall man, waves.") == "Jack, Janet, a tall man, waves."
+    assert go("Jack, Janet, and Bob wave.") == "Jack, Janet, Jack, Janet, and Bob wave."

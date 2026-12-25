@@ -199,6 +199,15 @@ def with_name(caption: str, name: str) -> str:
     return caption if caption.lower().startswith(name.lower()) else f"{name}: {caption}"
 
 
+_PLAIN = re.compile(r"[A-Za-z]+\s?\d+|man|woman|boy|girl|child|baby|person|dog|cat", re.I)
+
+
+def plain_name(name: str) -> str:
+    """The name if it is a plain word ("Woman1"), else "Person": in a photo set the user says
+    who is who, and the model's own idea of a face is a guess at a real person."""
+    return name if _PLAIN.fullmatch(name.strip()) else "Person"
+
+
 def character_names(boxed: list, omit=frozenset()) -> dict:
     """id(entry-box pair) -> the name a character goes by in both the main caption and
     their box: Character 1, 2... left to right with "characters" left out, else the find
@@ -921,7 +930,7 @@ def make_layout(image, ask, omit=frozenset(), log=print, think_find=False, pick=
     OMIT_KEYS to leave out. With `think_find` the model first notes who and what is in
     the picture, and places the boxes from those notes. Returns a valid draft, or None
     with the reason logged; boxes are never made up. `hint` goes to the passes that look for
-    people."""
+    people; with it the model's own names for people are not used (plain_name)."""
     from core.caption_clean import clean_caption
 
     omit = frozenset(omit)
@@ -974,6 +983,13 @@ def make_layout(image, ask, omit=frozenset(), log=print, think_find=False, pick=
     names = character_names(boxed, omit)
     order = {k: n for n, k in enumerate(names)}   # characters listed left to right
     boxed.sort(key=lambda eb: order.get(id(eb), -1))
+    if hint:
+        names = {k: plain_name(n) for k, n in names.items()}
+        again = {}
+        for k, n in names.items():       # two people must not share a word
+            if n == "Person":
+                again[n] = again.get(n, 0) + 1
+                names[k] = f"Person{again[n]}"
     known = _apply_picks(pick, names, {id(eb): eb[1] for eb in boxed})
 
     # Boxed words live in their text box only: repeated in another caption, the generator

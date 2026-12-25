@@ -3,6 +3,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import importlib.util
 import json
+import types
 from pathlib import Path
 
 import pytest
@@ -432,3 +433,29 @@ def test_text_from_a_dataset_is_never_shown_as_markup(tmp_path):
     _wait(d)
     assert d._warning.textFormat() == d._status.textFormat() == Qt.PlainText
     d.close()
+
+
+def test_the_whos_who_button_opens_the_window_with_the_face_files_found(tmp_path, monkeypatch):
+    from core import face_match
+    from ui import whos_who_dialog
+    from ui.main_window import MainWindow
+    pack = tmp_path / "models" / "insightface" / "models" / face_match.PACK
+    pack.mkdir(parents=True)
+    for name in (face_match.DETECTOR, face_match.RECOGNISER):
+        (pack / name).write_bytes(b"x")
+    opened = []
+
+    class _Dialog:
+        def __init__(self, folder, pack, *_):
+            opened.append((folder, pack))
+            self.boxes_toggled = types.SimpleNamespace(connect=lambda _slot: None)
+
+        def exec(self):
+            opened.append("shown")
+
+    monkeypatch.setattr(whos_who_dialog, "WhosWhoDialog", _Dialog)
+    w, folder = MainWindow(), _set(tmp_path, "a.png")
+    w._setup_tab._moss_dit_edit.setText(str(tmp_path / "models" / "dit" / "moss.safetensors"))
+    w._dataset_tab.get_folder_path = lambda: folder
+    w._home_tab._whos_who_btn.click()
+    assert opened == [(folder, str(pack)), "shown"]

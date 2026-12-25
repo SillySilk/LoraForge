@@ -994,8 +994,9 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "No dataset", "Choose a dataset folder on Home first.")
             return
         app = AppSettings()
-        pack = face_match.find_pack(app.get("face_pack_dir"), [
-            app.get(k) for k in ("moss_dit_path", "moss_te_path", "moss_vae_path")])
+        pack = face_match.find_pack(app.get("face_pack_dir"), (
+            self._setup_tab.get_moss_dit_path(), self._setup_tab.get_moss_te_path(),
+            self._setup_tab.get_moss_vae_path()))
         if not pack:
             QMessageBox.information(
                 self, "Face files needed",

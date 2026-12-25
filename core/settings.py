@@ -68,6 +68,9 @@ DEFAULTS = {
     "qwen3_path": "",
     "vae_path": "",
     "output_dir": "",
+    # Where the dataset and project pickers open next (core/recent_folders.py).
+    "last_dataset_folder": "",
+    "last_project_folder": "",
     "onetrainer_root": "",
     # Ask OneTrainer for profiler traces (OT_DEBUG_PROFILES) on Krea 2 runs; the
     # session moves them into the run folder afterwards.

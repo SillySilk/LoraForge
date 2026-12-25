@@ -6,13 +6,25 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QAction, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog,
-    QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
+    QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QScrollArea, QSpinBox, QVBoxLayout,
+    QWidget,
 )
 
-from core import models
+from core import models, recent_folders
+from core.paths import sanitize_name
 from ui.forge_modal import ForgeModal
 from ui.run_progress import RunProgress
 from utils.styles import icon
+
+
+def _read_project(path: str):
+    """A saved project's contents, or None when the file isn't one."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and "folder" in data else None
 
 
 class _ClickTile(QFrame):
@@ -86,6 +98,7 @@ class HomeTab(QWidget):
         self._ready_labels = {}
         self._recent_label = None
         self._last_ctx = {}
+        self._project_path = ""
         self._loaded_set = ""
         self._build_ui()
 
@@ -822,37 +835,66 @@ class HomeTab(QWidget):
         self._name_msg.setVisible(True)
 
     # ---- Save / Load Project ----
-    def _save_project(self):
-        name = (self._name_edit.text() or "loraforge").strip() or "loraforge"
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Save Project", f"{name}.forge.json",
-            "LoRA Forge Project (*.forge.json *.json)")
-        if not path:
-            return
-        data = {
+    def _project_data(self) -> dict:
+        return {
             "folder": self._folder_edit.text(),
             "loraName": self._name_edit.text(),
             "triggerWord": self._trigger_edit.text(),
             "qualityPrefix": self._prefix_edit.text(),
         }
-        try:
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2)
-        except Exception:
-            pass
 
-    def _load_project(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Load Project", "",
-            "LoRA Forge Project (*.forge.json *.json)")
+    def offer_to_save_project(self):
+        """Asked when captioning ends. Silent when the open project already says all this."""
+        data = self._project_data()
+        if not data["folder"] or (self._project_path
+                                  and _read_project(self._project_path) == data):
+            return
+        box = QMessageBox(QMessageBox.Question, "Save project?",
+                          "Captioning is done. Save this as a project, so Load project can "
+                          "bring it back?", QMessageBox.NoButton, self)
+        save = box.addButton("Save project", QMessageBox.AcceptRole)
+        box.addButton("Not now", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is save:
+            self._save_project()
+
+    def _save_project(self):
+        name = (self._name_edit.text() or "loraforge").strip() or "loraforge"
+        start = str(Path(recent_folders.project_start()) / f"{sanitize_name(name)}.forge.json")
+        opened = _read_project(self._project_path) if self._project_path else None
+        if opened and opened["folder"] == self._folder_edit.text():
+            start = self._project_path      # save over the one that is open
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save Project", start, "LoRA Forge Project (*.forge.json *.json)")
         if not path:
             return
         try:
-            with open(path, "r", encoding="utf-8") as f:
-                d = json.load(f)
-        except Exception:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(self._project_data(), f, indent=2)
+        except OSError as e:
+            QMessageBox.warning(self, "Project not saved", f"Couldn't write {path}.\n\n{e}")
             return
+        self._project_path = path
+        recent_folders.remember(recent_folders.PROJECT, str(Path(path).parent))
+
+    def _load_project(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Load Project", recent_folders.project_start(),
+            "LoRA Forge Project (*.forge.json *.json)")
+        if not path:
+            return
+        d = _read_project(path)
+        if d is None:
+            QMessageBox.warning(self, "Not a project",
+                                f"{Path(path).name} isn't a project saved by Save project.")
+            return
+        recent_folders.remember(recent_folders.PROJECT, str(Path(path).parent))
         folder = d.get("folder") or ""
+        if folder and not Path(folder).is_dir():
+            QMessageBox.warning(self, "Pictures not found",
+                                f"This project's picture folder is gone or was moved:\n{folder}")
+            return
+        self._project_path = path
         name = d.get("loraName") or ""
         trigger = d.get("triggerWord") or ""
         prefix = d.get("qualityPrefix") or ""
@@ -905,9 +947,10 @@ class HomeTab(QWidget):
     # ---- cockpit slots ----
     def _browse_folder(self):
         folder = QFileDialog.getExistingDirectory(
-            self, "Select Dataset Folder", self._folder_edit.text() or "")
+            self, "Select Dataset Folder", recent_folders.last(recent_folders.DATASET))
         if not folder:
             return
+        self._project_path = ""
         self._folder_edit.setText(folder)
         self._loaded_set = ""
         self.folder_chosen.emit(folder)

@@ -31,6 +31,7 @@ from ui.plain_log import PlainLog
 from core import characters as characters_mod
 from core import caption_policy as cp
 from core import named_captions
+from core import recent_folders
 from core.caption_progress import parse_progress
 from core.caption_rules import parse_rules
 from core.caption_runner import CaptionJob, CaptionRunner
@@ -336,6 +337,7 @@ class DatasetTab(QWidget):
     caption_finished = Signal()        # caption step status changed -> refresh progress rail
     caption_tick = Signal(str, int, int)  # (phase, done, total) per-image tick -> Home's stage chips
     caption_stage_started = Signal(str)   # step key launching, before its first tick -> Home's chip
+    captions_built = Signal()         # a run from this tab's own button finished well
     auto_caption_finished = Signal(bool)  # headless Process chain ended (Home pipeline)
     caption_stage_done = Signal(str)   # "captioned" (passes done) / "processed" (combine done) -> project autosave
     captioning_active = Signal(bool)   # a caption run started/ended -> Home's Run/Stop pair
@@ -822,7 +824,7 @@ class DatasetTab(QWidget):
 
     def _load_folder(self):
         folder = QFileDialog.getExistingDirectory(
-            self, "Select Dataset Folder", self._folder_path or ""
+            self, "Select Dataset Folder", recent_folders.last(recent_folders.DATASET)
         )
         if not folder:
             return
@@ -833,6 +835,7 @@ class DatasetTab(QWidget):
         if not folder:
             return
         self._folder_path = folder
+        recent_folders.remember(recent_folders.DATASET, folder)
         fm = self.fontMetrics()
         elided = fm.elidedText(folder, Qt.ElideLeft, 500)
         self._path_label.setText(elided)
@@ -1468,6 +1471,7 @@ class DatasetTab(QWidget):
                 f"All steps complete — {c['txt']} caption file(s) built."
                 + (f"\n\n{self._boxes_removed} picture(s) couldn't be boxed and went to the "
                    "Recycle Bin. The log names them." if self._boxes_removed else ""))
+            self.captions_built.emit()
         elif self._caption_stopped:
             QMessageBox.information(
                 self, "Stopped",

@@ -460,6 +460,7 @@ class MainWindow(QMainWindow):
         self._train_tab.run_progress.connect(self._home_tab.apply_run_progress)
         # Headless caption chain (Home pipeline) completion → advance the pipeline
         self._dataset_tab.auto_caption_finished.connect(self._qr_caption_done)
+        self._dataset_tab.captions_built.connect(self._home_tab.offer_to_save_project)
         # Caption milestones → autosave the project under the LoRA name
         self._dataset_tab.caption_stage_done.connect(self._on_caption_stage_done)
 
@@ -1245,7 +1246,10 @@ class MainWindow(QMainWindow):
         from core import quick_run
         phases = getattr(self, "_qr_phases", [])
         if not phases or phases[0] != quick_run.CAPTION:
-            return  # not a pipeline-driven caption run
+            # Not a pipeline run: nothing follows, so a question can't hold anything up.
+            if success:
+                self._home_tab.offer_to_save_project()
+            return
         if not success:
             self._qr_phases = []
             if self._dataset_tab.caption_stopped_by_user():

@@ -47,6 +47,8 @@ logs/
 
 # Runtime training sets (user datasets, captions, crash-recovery marker) — not source
 /sets/
+# Saved projects (Home's Save project) — the user's own
+/projects/
 
 # Release tooling — private/dev only, never shipped to the public storefront
 publish-release.bat

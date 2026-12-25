@@ -1418,8 +1418,9 @@ class TrainTab(QWidget):
             self._suggest_label.setText("(suggested)")
 
     def _browse_dataset(self):
+        from core import recent_folders
         folder = QFileDialog.getExistingDirectory(
-            self, "Select Dataset Folder", self._dataset_path or ""
+            self, "Select Dataset Folder", recent_folders.last(recent_folders.DATASET)
         )
         if folder:
             from core.dataset_manager import count_images_in_folder

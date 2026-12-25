@@ -759,3 +759,9 @@ def test_numbered_find_labels_are_not_repeated_in_the_caption():
     small = [({"label": "object", "name": n}, [0, 0, 30, 30]) for n in ("Picture1", "Picture2")]
     kept, names = ml.thin_objects(small, 1280, 960)
     assert kept == [] and names == ["Picture"]
+
+
+def test_a_photo_set_never_takes_the_models_guess_at_a_real_person():
+    from core.moss_layout import plain_name
+    assert [plain_name(n) for n in ("Woman1", "Man 2", "woman", "Susan Smith", "Susan")] == \
+        ["Woman1", "Man 2", "woman", "Person", "Person"]

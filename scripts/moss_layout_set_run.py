@@ -38,18 +38,35 @@ class Unplaced(Exception):
     """A named person has no box in this layout."""
 
 
-def picker(people: list, size, strangers=(), others: int = 0):
-    """The layout's pick callback, answered from the faces already named."""
-    from core.moss_layout import canvas_size
-    from core.whos_who import place_people
+class Doubtful(Exception):
+    """The boxes look like they missed or merged someone; args[0] lists how."""
 
-    def pick(found):
-        picks, missing = place_people(found, people, size, canvas_size(*size), strangers,
-                                      others)
-        if missing:
-            raise Unplaced(", ".join(missing))
-        return picks
-    return pick
+
+class Picker:
+    """The layout's pick callback, answered from the faces already named. It stops a try
+    early when a named person has no box, or with more doubts than `allow` (None = any)."""
+
+    def __init__(self, job: dict, size, allow=None):
+        from core.moss_layout import canvas_size
+        self.job, self.size, self.allow = job, size, allow
+        self.canvas, self.found, self.placed = canvas_size(*size), [], None
+
+    def __call__(self, found):
+        from core import whos_who
+        others = self.job.get("others", 0)
+        self.found = found
+        self.placed = whos_who.place(found, self.job["people"], self.size, self.canvas,
+                                     self.job.get("strangers", ()), others)
+        if self.placed.missing():
+            raise Unplaced(", ".join(self.placed.missing()))
+        doubts = whos_who.box_doubts(found, self.placed, self.canvas, others)
+        if self.allow is not None and len(doubts) > self.allow:
+            raise Doubtful(doubts)
+        return self.placed.picks()
+
+    def who(self, draft: dict) -> list:
+        from core.whos_who import who_list
+        return who_list(self.found, self.placed, self.canvas, draft) if self.placed else []
 
 
 def real_text(image, draft: dict, ask) -> dict:
@@ -74,21 +91,29 @@ def real_text(image, draft: dict, ask) -> dict:
 
 
 def draft_for(job: dict, ask):
-    """The picture's layout, or None. A second, more careful try follows a failed one."""
+    """(the picture's layout, who is where), or (None, []). A try that loses a named person
+    is never kept. One that seems to have missed or merged somebody gets a second try, and
+    the first way is only used after all when the second does no better."""
     from PIL import Image
     from core.moss_layout import layout_for
+    from core.whos_who import face_hint
     with Image.open(job["image"]) as im:
         image = im.convert("RGB")
-    for careful in (False, True):
+
+    def attempt(wrong, allow):
+        """(draft, who, what went wrong, whether it was only a doubt)"""
+        pick = Picker(job, image.size, allow)
         try:
-            draft = layout_for(image, ask, log=_say, think_find=careful,
-                               pick=picker(job["people"], image.size, job.get("strangers", ()),
-                                           job.get("others", 0))
-                               if job["people"] else None)
+            draft = layout_for(image, ask, log=_say, think_find=True, pick=pick,
+                               hint=face_hint(job["people"], job.get("strangers", ()),
+                                              image.size, wrong))
         except Unplaced as e:
             _say(f"[Layout] no box found for {e}.")
-            draft = None
-        if draft is not None and job["people"]:
+            return None, [], [f"no box was found for one of the people ({e})"], False
+        except Doubtful as e:
+            _say(f"[Layout] these boxes look wrong: {'; '.join(e.args[0])}.")
+            return None, [], e.args[0], True
+        if draft is not None:
             said = json.dumps(draft, ensure_ascii=False).lower()
             absent = [p["name"] for p in job["people"] if p["name"].lower() not in said]
             if absent:
@@ -96,11 +121,18 @@ def draft_for(job: dict, ask):
                 draft = None
         if draft is not None:
             draft = real_text(image, draft, ask)
-            if draft["items"]:
-                return draft
-        if not careful:
-            _say("[Layout] trying once more, looking it over first…")
-    return None
+        if not draft or not draft["items"]:
+            return None, [], [], False
+        return draft, pick.who(draft), [], False
+
+    draft, who, wrong, doubt = attempt((), 0)
+    if draft is None:
+        _say("[Layout] trying once more…")
+        draft, who, _wrong, _doubt = attempt(wrong, len(wrong) if doubt else None)
+    if draft is None and doubt:
+        _say("[Layout] that was no better; keeping the first way.")
+        draft, who, _wrong, _doubt = attempt((), None)
+    return draft, who
 
 
 def run(jobs: list, open_backend, failure) -> int:
@@ -110,10 +142,10 @@ def run(jobs: list, open_backend, failure) -> int:
     try:
         for n, job in enumerate(jobs, 1):
             name = Path(job["image"]).name
-            draft, answered = None, False
+            draft, who, answered = None, [], False
             while True:
                 try:
-                    draft = draft_for(job, backend.ask)
+                    draft, who = draft_for(job, backend.ask)
                     answered = True
                 except failure as e:
                     restarts += 1
@@ -133,7 +165,7 @@ def run(jobs: list, open_backend, failure) -> int:
                 out = Path(job["out"])
                 out.parent.mkdir(parents=True, exist_ok=True)
                 part = out.with_suffix(".part")
-                part.write_text(json.dumps({"image": name, "people": job["mark"],
+                part.write_text(json.dumps({"image": name, "people": job["mark"], "who": who,
                                             "draft": draft}, ensure_ascii=False, indent=1),
                                 encoding="utf-8")
                 part.replace(out)

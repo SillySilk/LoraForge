@@ -132,6 +132,36 @@ def test_someone_not_in_any_box_is_reported():
     assert missing == ["Jack"]
 
 
+def test_someone_named_from_behind_goes_to_the_box_they_were_found_in():
+    found = _found([0, 0, 200, 480], [210, 0, 400, 480], [410, 0, 640, 480])
+    janet = {**_person("Janet", None), "spot": [400, 0, 640, 480]}
+    picks, missing = ww.place_people(found, [_person("Jack", [80, 50, 120, 90]), janet],
+                                     (640, 480), (640, 480))
+    assert {n: p["name"] for n, p in picks.items()} == {1: "Jack", 3: "Janet"} and not missing
+
+
+def test_boxes_that_miss_or_merge_people_are_doubted():
+    doubts = lambda found, people, strangers=(), others=0: ww.box_doubts(
+        found, ww.place(found, people, (640, 480), (640, 480), strangers, others),
+        (640, 480), others)
+    jack, janet = _person("Jack", [80, 50, 120, 90]), _person("Janet", [400, 50, 440, 90])
+    apart = _found([0, 0, 200, 480], [300, 0, 600, 480])
+    assert doubts(apart, [jack, janet]) == []
+    assert "no box of their own" in doubts(apart[:1], [jack], [[400, 50, 440, 90]])[0]
+    merged = _found([0, 0, 220, 480], [50, 0, 640, 480])
+    assert "takes in most of another" in doubts(merged, [jack, janet])[0]
+    assert "only 1 of at least 2" in doubts(apart[:1], [jack], others=1)[0]
+
+
+def test_a_face_the_file_name_leaves_out_is_asked_about():
+    d = _data(["Jack", "Janet"], a=_pic("Jack", file=["Jack"]), b=_pic("Janet", file=["Janet"]),
+              two=_pic("Jack", "Extra", file=["Jack"]),
+              said=_pic("Jack", "Extra", file=["Jack"], others=1))
+    got = ww.resolve(d)
+    assert [a.how for a in got["two"]] == [ww.MATCHED, ww.UNSURE]
+    assert got["said"][1].how == ww.STRANGE
+
+
 # ---- on disk -----------------------------------------------------------------
 
 class _Finder:
@@ -153,7 +183,7 @@ def test_scan_jobs_and_resume(tmp_path):
     assert len(jobs) == 2
     out = ww.layout_path(folder, ww.picture_id(jobs[0]["image"]))
     out.parent.mkdir(parents=True)
-    out.write_text(json.dumps({"people": jobs[0]["mark"], "draft": {"items": []}}))
+    out.write_text(json.dumps({"people": jobs[0]["mark"], "draft": {"items": []}, "who": []}))
     assert len(ww.layout_jobs(folder)) == 1 and len(ww.layout_jobs(folder, redo=True)) == 2
     ww.rename_person(data, "Jack", "jck")             # a new name makes the box captions stale
     ww.save(folder, data)

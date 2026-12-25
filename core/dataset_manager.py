@@ -163,8 +163,9 @@ def combine_caption(nl: str, tags: str, prefix: str = "", order: str = "nl_first
 
     `lead` carries high-priority tokens (per-image character names, then the style anchor)
     that must lead the caption right after the trigger prefix. Lead tokens are de-duplicated
-    and any copy already sitting in nl/tags is removed so the token is hoisted to the front
-    rather than duplicated — keeping the result idempotent across re-combines.
+    and any copy among the tags, or at the very start of the prose, is removed so the token is
+    hoisted to the front rather than duplicated. Inside the prose a name between commas is
+    part of a sentence ("Jack, a man with brown hair, is...") and stays.
 
     `rules`, if given, is a list of (find, replace) pairs (see core.caption_rules) applied to
     the nl/tags BODY only, before prefix/lead are ever prepended — a rule can never delete the
@@ -190,7 +191,17 @@ def combine_caption(nl: str, tags: str, prefix: str = "", order: str = "nl_first
         kept = [t for t in (x.strip() for x in seg.split(",")) if t and t.lower() not in seen]
         return ", ".join(kept)
 
-    nl, tags = _strip_lead(nl), _strip_lead(tags)
+    def _strip_start(prose: str) -> str:
+        while True:
+            first, comma, rest = prose.partition(",")
+            rest = rest.strip()
+            # "Jack, Janet, and Krissy stand" is a sentence, not a list of tokens.
+            if not comma or first.strip().lower() not in seen or any(
+                    part.strip().lower().startswith("and ") for part in rest.split(",")[:3]):
+                return prose
+            prose = rest
+
+    nl, tags = _strip_start(nl), _strip_lead(tags)
     body_parts = [tags, nl] if order == "tags_first" else [nl, tags]
 
     parts = [p for p in ([prefix, ", ".join(lead_tokens)] + body_parts) if p]
@@ -259,6 +270,9 @@ def combine_all(folder_path: str, prefix: str = "", order: str = "nl_first",
     if only is not None:
         allowed = {Path(p).name for p in only}
         images = [i for i in images if i.name in allowed]
+    # People the description names (Who's who) may be missing from the file name.
+    from core import named_captions
+    told, built = named_captions.load(folder), []
     for img in images:
         nl = read_sidecar(str(img), NL_EXT) if "nl" in sources else ""
         tags = read_sidecar(str(img), TAGS_EXT) if "tags" in sources else ""
@@ -271,13 +285,19 @@ def combine_all(folder_path: str, prefix: str = "", order: str = "nl_first",
         if chars is not None:
             from core import characters as _ch
             toks = _ch.explicit_tokens_for_image(chars, img.name)
+            if "nl" in sources:
+                toks = list(toks) + [n for n in named_captions.names_told(folder, img, told)
+                                     if n not in toks]
             anchor = (chars.style_anchor or "").strip()
             lead = ", ".join(list(toks) + ([anchor] if anchor else []))
         merged = combine_caption(nl, tags, prefix=prefix, order=order, lead=lead, rules=rules)
         if save_caption(str(img.with_suffix(".txt")), merged):
             written += 1
+            built.append(img)
         else:
             errors += 1
+    if told:
+        named_captions.note_captions(folder, built)
     return written, errors
 
 

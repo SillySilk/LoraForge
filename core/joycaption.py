@@ -9,7 +9,8 @@ from utils.proc import apply_no_window
 def build_args(script: str, image_folder: str, ext: str = ".nl", overwrite: bool = False,
                prompt: str = "", model_id: str = "", cache_dir: str = "",
                name: str = "", subject: str = "", gguf_model: str = "",
-               gguf_mmproj: str = "", llama_server: str = "") -> list:
+               gguf_mmproj: str = "", llama_server: str = "",
+               use_boxes: bool = False, redo_file: str = "") -> list:
     args = [script, image_folder, f"--ext={ext}"]
     if overwrite:
         args.append("--overwrite")
@@ -28,6 +29,11 @@ def build_args(script: str, image_folder: str, ext: str = ".nl", overwrite: bool
     # The LoRA's subject type: decides whether a name may name a person.
     if subject.strip():
         args.append(f"--subject={subject.strip().lower()}")
+    # Tell the model who is where, from the set's box layouts (core/named_captions.py).
+    if use_boxes:
+        args.append("--use_boxes")
+    if redo_file:
+        args.append(f"--redo_file={redo_file}")
     # A local GGUF runs through llama.cpp instead of transformers. The flags go even
     # when a file is unset, so the script names the gap instead of handing the
     # "gguf:local" placeholder to Hugging Face as if it were a repo.
@@ -78,6 +84,8 @@ class JoyCaptionProcess(QObject):
         cache_dir: str = "",
         name: str = "",
         subject: str = "",
+        use_boxes: bool = False,
+        redo_file: str = "",
     ):
         if self._process is not None and self._process.state() != QProcess.NotRunning:
             return
@@ -91,7 +99,7 @@ class JoyCaptionProcess(QObject):
         extra = resolve_run_inputs(prompt, model_id)
         args = build_args(script, image_folder, ext, overwrite, extra["prompt"], model_id,
                           cache_dir, name, subject, extra["gguf_model"], extra["gguf_mmproj"],
-                          extra["llama_server"])
+                          extra["llama_server"], use_boxes, redo_file)
 
         self._process = QProcess(self)
         apply_no_window(self._process)  # no console window pop-up on Windows

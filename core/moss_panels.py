@@ -292,7 +292,8 @@ def _head_count(n: int, page: str) -> str:
             f" on this {page}.")
 
 
-def make_panel_layout(image, ask, kind: str, omit=frozenset(), log=print, pick=None):
+def make_panel_layout(image, ask, kind: str, omit=frozenset(), log=print, pick=None,
+                      think_find: bool = False, hint: str = ""):
     """A multi_panel or collage layout: panel boxes in reading order, then text boxes, and a
     main caption with the page layout, the setting and a head count. Each character's
     description sits in the caption of every panel they are in. Fewer than
@@ -314,7 +315,7 @@ def make_panel_layout(image, ask, kind: str, omit=frozenset(), log=print, pick=N
     panels = [b for b in (to_canvas_box(f, width, height) for f in found) if b]
     if len(panels) < 2:
         log(f"[Layout] found fewer than two {one}s; making a single layout.")
-        return make_layout(image, ask, omit, log, pick=pick)
+        return make_layout(image, ask, omit, log, think_find=think_find, pick=pick, hint=hint)
     panels = [panels[i] for i in reading_order(panels)]
     phrases = [place_phrase(b, panels, width, height, kind) for b in panels]
     log(f"[Layout] {len(panels)} {one}s: " + "; ".join(phrases))

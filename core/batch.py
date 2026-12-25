@@ -148,7 +148,7 @@ class RunDefinition:
         # the other run of the pair can build its .txt from the same prose and tags.
         chain = chain_for_style("prose+tags" if self.compare_group else style)
         if self.uses_boxes():
-            chain.append("layout")
+            chain.insert(0, "layout")
         return CaptionJob(
             dataset_folder=self.dataset_folder, sdscripts_path=sdscripts_path,
             trigger=self.trigger_word, prefix=self.quality_prefix,
@@ -341,13 +341,13 @@ class BatchRunner(QObject):
         try:
             state = cp.scan(run.dataset_folder)
             self._rebuild_if_style_changed(run, state, policy)
-            from core import whos_who
+            from core import named_captions, whos_who
             if run.uses_boxes():
                 problem = whos_who.problem(run.dataset_folder, run.subject_type)
                 if problem:
                     raise ValueError(problem)
             if not cp.images_for(state, policy) and not (
-                    run.uses_boxes() and whos_who.layout_jobs(run.dataset_folder)):
+                    run.uses_boxes() and named_captions.work_left(run.dataset_folder)):
                 return self._start_training(run)
             self.run_phase.emit(self._idx, CAPTIONING)
             job = run.to_caption_job(

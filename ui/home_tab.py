@@ -500,8 +500,9 @@ class HomeTab(QWidget):
         return head
 
     # Caption pillar stages, in run order. Each maps to the sidecar its engine writes.
-    _STAGE_DEFS = [("tag", "Tag"), ("describe", "Describe"), ("combine", "Combine"),
-                   ("layout", "Boxes")]     # Boxes: MOSS only, while box captions are on
+    # Boxes: MOSS only, while box captions are on.
+    _STAGE_DEFS = [("layout", "Boxes"), ("tag", "Tag"), ("describe", "Describe"),
+                   ("combine", "Combine")]
     # parse_progress phases → stage chip. Refine reworks the natural-language draft,
     # so its ticks show on DESCRIBE.
     _PHASE_TO_STAGE = {"Tag": "tag", "Describe": "describe", "Refine": "describe",
@@ -533,9 +534,10 @@ class HomeTab(QWidget):
                 arr = QLabel("→")
                 arr.setObjectName("label_field")
                 row.addWidget(arr)
-        self._boxes_arrow = arr
-        chip.setVisible(False)
-        arr.setVisible(False)
+                if key == "layout":
+                    self._boxes_arrow = arr
+        self._stage_chips["layout"].setVisible(False)
+        self._boxes_arrow.setVisible(False)
         return row
 
     def set_box_captions(self, offered: bool, on: bool, done: int = 0, total: int = 0):

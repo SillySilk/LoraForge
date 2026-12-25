@@ -23,11 +23,11 @@ from PySide6.QtWidgets import (
     QMenu,
     QPlainTextEdit,
     QPushButton,
-    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
+from ui.plain_log import PlainLog
 from core import caption_policy as cp
 from core import forge_api
 from core.caption_rules import parse_rules
@@ -404,9 +404,7 @@ class CaptionTab(QWidget):
         keep_row.addStretch()
         right.addLayout(keep_row)
 
-        self._log = QTextEdit()
-        self._log.setReadOnly(True)
-        self._log.setObjectName("log_output")
+        self._log = PlainLog()
         self._log.setFixedHeight(120)
         right.addWidget(self._log)
         layout.addLayout(right, 1)

@@ -427,6 +427,8 @@ def face_hint(people: list, strangers, size, wrong=()) -> str:
         lines.append(f"Faces were detected at {at} ([x1, y1, x2, y2], 0 to 1000). Each belongs "
                      "to a character who needs their own box around their whole visible body, "
                      "unless it is only a picture or a statue.")
+    lines.append("Call each person by one plain word plus a number, such as Woman1 or Man1, "
+                 "never by a name.")
     lines.append("Also box every person whose face can't be seen: turned away, blurred in the "
                  "background, or cut off by the edge. No box may take in most of a second person.")
     if wrong:

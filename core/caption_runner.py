@@ -305,12 +305,21 @@ class CaptionRunner(QObject):
         most of the set has no boxes."""
         folder = self._job.dataset_folder
         total = len(whos_who.pictures(folder))
-        waiting = {j["image"] for j in whos_who.layout_jobs(folder)}
+        jobs = whos_who.layout_jobs(folder)
+        waiting = {j["image"] for j in jobs}
         if len(waiting) * 2 > total:
             self._on_log(f"[Boxes] {len(waiting)} of {total} pictures have no boxes. "
                          f"Nothing was removed.")
             return False
+        # A picture where everyone named has a face really shows them: the model failed, not
+        # the picture. Only one that may be wrongly named is ever removed.
+        shown = {j["image"] for j in jobs if j["people"] and all(p["face"] for p in j["people"])}
         stuck = [p for p in self._boxes.unboxable if p in waiting]
+        good = [p for p in stuck if p in shown]
+        stuck = [p for p in stuck if p not in shown]
+        if good:
+            self._on_log(f"[Boxes] no boxes yet for {', '.join(Path(p).name for p in good)}. "
+                         f"Kept, and tried again on the next run.")
         if len(stuck) > total * MAX_BINNED_SHARE:
             self._on_log(f"[Boxes] {len(stuck)} of {total} pictures couldn't be boxed. That "
                          f"is too many to remove; they train on their normal captions.")
@@ -325,7 +334,7 @@ class CaptionRunner(QObject):
                              f"normal caption.")
                 continue
             removed.append(picture)
-            self._on_log(f"[Boxes] {name} couldn't be boxed after two tries, so it went to "
+            self._on_log(f"[Boxes] {name} couldn't be boxed after three tries, so it went to "
                          f"the Recycle Bin. Check that everyone in its file name is really "
                          f"in it before putting it back.")
         if removed:

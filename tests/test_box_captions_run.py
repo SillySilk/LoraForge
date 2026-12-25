@@ -61,7 +61,7 @@ def _layout(answers):
     calls = []
 
     def fake(image, ask, omit=(), log=None, think_find=False, pick=None, hint=""):
-        assert think_find
+        assert think_find or len(calls) == 2     # only a last try skips the look-over
         calls.append(hint)
         a = answers.pop(0)
         if isinstance(a, Exception):
@@ -90,8 +90,8 @@ def test_every_picture_is_saved_as_it_finishes(monkeypatch, folder, capsys):
 
 def test_a_layout_that_loses_a_named_person_is_not_kept(monkeypatch, folder):
     away = lambda pick: pick([{"n": 1, "name": "Man", "bbox": [1200, 900, 1280, 960]}])
-    made, calls, _ = _run(monkeypatch, folder, [away, away, _draft("Man"), _draft()])
-    assert made == 1 and len(calls) == 4
+    made, calls, _ = _run(monkeypatch, folder, [away, away, away, _draft("Man"), _draft()])
+    assert made == 1 and len(calls) == 5
     assert "earlier try" not in calls[0] and "no box was found" in calls[1]
     assert len(ww.layout_jobs(folder)) == 1
 
@@ -183,12 +183,17 @@ def _save_layout(folder, name):
     out.write_text(json.dumps({"people": job["mark"], "draft": _draft(), "who": WHO}), encoding="utf-8")
 
 
-def _big_set(tmp_path, boxed, total=8):
+class _NoFace:
+    def faces(self, image):
+        return []
+
+
+def _big_set(tmp_path, boxed, total=8, finder=_NoFace):
     names = [f"Jack_{i:03}_Character.png" for i in range(1, total + 1)]
     f = _set(tmp_path, *names)
     for n in names:
         (tmp_path / n).with_suffix(".txt").write_text("Jack.", encoding="utf-8")
-    ww.scan(f, _Finder())
+    ww.scan(f, finder())
     for n in names[:boxed]:
         _save_layout(f, n)
     return f, [str(tmp_path / n) for n in names]
@@ -238,6 +243,12 @@ def test_a_binned_picture_is_left_out_of_the_later_steps(monkeypatch, tmp_path):
     r.stop()
 
 
+def test_a_picture_showing_everyone_named_is_never_binned(monkeypatch, tmp_path):
+    folder, images = _big_set(tmp_path, boxed=7, finder=_Finder)
+    assert _finish_boxes(monkeypatch, folder, images[7:]) == ([True], [], [])
+    assert len(ww.layout_jobs(folder)) == 1        # and the next run tries it again
+
+
 def test_many_stuck_pictures_are_kept(monkeypatch, tmp_path):
     folder, images = _big_set(tmp_path, boxed=5)
     assert _finish_boxes(monkeypatch, folder, images[5:]) == ([True], [], [])
@@ -268,7 +279,7 @@ def test_a_refused_bin_does_not_stop_the_run(monkeypatch, tmp_path):
 def test_only_a_picture_the_model_answered_about_is_reported(monkeypatch, folder, capsys):
     from core.moss_cast import NO_BOXES
     said = lambda: [l for l in capsys.readouterr().out.splitlines() if l.startswith(NO_BOXES)]
-    _run(monkeypatch, folder, [None, None, ValueError("bad")])
+    _run(monkeypatch, folder, [None, None, None, ValueError("bad")])
     assert len(said()) == 1
     _run(monkeypatch, folder, [_Down("x")] * 9)
     assert said() == []

@@ -6,7 +6,7 @@ anyone, so it can run overnight. Each finished picture is saved at once; a rerun
 only what is left. A layout that has no box for a person the user named is not kept:
 it would teach their picture under no name.
 
-A picture the model answered about, twice, without usable boxes is reported on a line of
+A picture the model answered about, three times, without usable boxes is reported on a line of
 its own (core.moss_cast.NO_BOXES). Exit 1 only when the model could not be used at all;
 core.caption_runner judges the set as a whole, so one stuck picture is never a failure.
 """
@@ -92,7 +92,7 @@ def real_text(image, draft: dict, ask) -> dict:
 
 def draft_for(job: dict, ask):
     """(the picture's layout, who is where), or (None, []). A try that loses a named person
-    is never kept. One that seems to have missed or merged somebody gets a second try, and
+    is never kept, and gets two more. One that seems to have missed or merged somebody gets a second try, and
     the first way is only used after all when the second does no better."""
     from PIL import Image
     from core.moss_layout import layout_for
@@ -100,11 +100,11 @@ def draft_for(job: dict, ask):
     with Image.open(job["image"]) as im:
         image = im.convert("RGB")
 
-    def attempt(wrong, allow):
+    def attempt(wrong, allow, think=True):
         """(draft, who, what went wrong, whether it was only a doubt)"""
         pick = Picker(job, image.size, allow)
         try:
-            draft = layout_for(image, ask, log=_say, think_find=True, pick=pick,
+            draft = layout_for(image, ask, log=_say, think_find=think, pick=pick,
                                hint=face_hint(job["people"], job.get("strangers", ()),
                                               image.size, wrong))
         except Unplaced as e:
@@ -132,6 +132,10 @@ def draft_for(job: dict, ask):
     if draft is None and doubt:
         _say("[Layout] that was no better; keeping the first way.")
         draft, who, _wrong, _doubt = attempt((), None)
+    elif draft is None:
+        # The look-over's own notes can lead the model astray; ask for the boxes directly.
+        _say("[Layout] trying a last time, without looking it over first…")
+        draft, who, _wrong, _doubt = attempt((), None, think=False)
     return draft, who
 
 

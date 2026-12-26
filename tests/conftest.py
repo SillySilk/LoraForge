@@ -71,3 +71,16 @@ def _no_blocking_message_boxes(monkeypatch):
     specific answer patches exec itself."""
     from PySide6.QtWidgets import QMessageBox
     monkeypatch.setattr(QMessageBox, "exec", lambda self, *a, **k: 0)
+
+
+@pytest.fixture(autouse=True)
+def _keep_out_of_the_real_logs(request, monkeypatch, tmp_path_factory):
+    """The app keeps only the last two training runs' logs, and tests that start a
+    trainer count as runs: one pass of the suite rotated the maintainer's real
+    training.log away and filled caption.log with made-up lines."""
+    if request.module.__name__.endswith("test_af_log"):
+        return   # tests the real paths, and writes only to its own tmp_path
+    from core import af_log
+    folder = tmp_path_factory.getbasetemp() / "lf_logs"
+    monkeypatch.setattr(af_log, "log_path", lambda: folder / "caption.log")
+    monkeypatch.setattr(af_log, "train_log_path", lambda: folder / "training.log")

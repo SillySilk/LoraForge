@@ -54,6 +54,7 @@ _KEY_STYLE = "caption_tab/style"
 # Saved, unlike Leave out: it is a way of working being tried out, not a per-picture choice.
 _KEY_THINK = "caption_tab/think_find"
 _KEY_CANVAS = "caption_tab/canvas"
+_KEY_WHO = "caption_tab/who_is_who"
 _KEY_CAST_FILE = "caption_tab/cast_file"
 # The Canvas choice in MOSS Layout mode: Auto asks the model first (core.moss_layout.layout_for).
 _CANVAS_CHOICES = (("Auto", "auto"), ("Single", "single"), ("Panels", "multi_panel"),
@@ -345,6 +346,12 @@ class CaptionTab(QWidget):
         find_layout.addWidget(self._canvas)
         find_layout.addSpacing(12)
         find_layout.addWidget(self._think_find)
+        find_layout.addSpacing(12)
+        self._who = self._switch(
+            "Who's who", _KEY_WHO,
+            "Stop once the characters are found, to pick who each one is from Forge's character "
+            "sets. Off: everyone is described from the picture")
+        find_layout.addWidget(self._who)
         find_layout.addStretch()
         right.addWidget(self._omit_row)
 
@@ -389,10 +396,10 @@ class CaptionTab(QWidget):
                                   "MOSS Layout tab of the running Forge")
         self._send_btn.clicked.connect(self._send)
         out_row.addWidget(self._send_btn)
-        self._keep_lora = self._keep_box(
+        self._keep_lora = self._switch(
             "Keep LoRA", _KEY_KEEP_LORA,
             "Sending leaves the LoRA already loaded in MOSS Layout, and its trigger words, in place")
-        self._keep_characters = self._keep_box(
+        self._keep_characters = self._switch(
             "Keep characters", _KEY_KEEP_CHARACTERS,
             "Sending leaves the characters already loaded in MOSS Layout, and their boxes, in place")
         out_row.addStretch()
@@ -433,8 +440,8 @@ class CaptionTab(QWidget):
                                else f"Save {ext} next to image")
         self._refresh_buttons()
 
-    def _keep_box(self, label: str, key: str, tip: str) -> QCheckBox:
-        """A remembered on/off switch for what a Send leaves alone in MOSS Layout."""
+    def _switch(self, label: str, key: str, tip: str) -> QCheckBox:
+        """A remembered on/off switch, off until first ticked."""
         box = QCheckBox(label)
         box.setToolTip(tip)
         box.setChecked(QSettings(SETTINGS_ORG, SETTINGS_APP).value(key, False, type=bool))
@@ -575,7 +582,11 @@ class CaptionTab(QWidget):
         self._refresh_buttons()
 
     def _on_pick_needed(self, path: str):
-        """The layout waits at Who's who: show the found characters, then let it go on."""
+        """The layout waits at Who's who: show the found characters, then let it go on.
+        With the switch off nobody is named, and Forge isn't asked for its character sets."""
+        if not self._who.isChecked():
+            self._layout.answer({})
+            return
         try:
             found = json.loads(Path(path).read_text(encoding="utf-8"))
         except (OSError, ValueError):

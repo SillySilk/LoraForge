@@ -377,6 +377,27 @@ def test_canvas_choice_passed_and_remembered(tmp_path, monkeypatch):
         _reset_style(tab)
 
 
+def test_who_is_who_off_names_nobody_and_opens_nothing(tmp_path, monkeypatch):
+    tab = ct.CaptionTab()
+    assert not tab._who.isChecked()
+    monkeypatch.setattr(ct, "CastPickerDialog", lambda *a, **k: pytest.fail("no picker when off"))
+    answers = []
+    monkeypatch.setattr(tab._layout, "answer", answers.append)
+    tab._layout.pick_needed.emit(str(tmp_path / "o.json.cast.json"))
+    assert answers == [{}]
+    assert tab._status.text() == ""
+
+
+def test_who_is_who_switch_is_remembered():
+    tab = ct.CaptionTab()
+    try:
+        tab._who.setChecked(True)
+        assert ct.CaptionTab()._who.isChecked()
+    finally:
+        tab._who.setChecked(False)
+    assert not ct.CaptionTab()._who.isChecked()
+
+
 def test_who_is_who_opens_picker_and_answers(tmp_path, monkeypatch):
     import json
     from PySide6.QtCore import QSettings
@@ -406,6 +427,7 @@ def test_who_is_who_opens_picker_and_answers(tmp_path, monkeypatch):
     monkeypatch.setattr(ct, "CastPickerDialog", _Dialog)
     monkeypatch.setattr(tab._layout, "answer", answers.append)
     try:
+        tab._who.setChecked(True)
         tab._layout.pick_needed.emit(str(found))
         assert opened["found"][0]["name"] == "Woman1"
         assert answers == [{1: mandy}]
@@ -414,4 +436,5 @@ def test_who_is_who_opens_picker_and_answers(tmp_path, monkeypatch):
         tab._layout.pick_needed.emit(str(found))
         assert answers[-1] is None
     finally:
+        tab._who.setChecked(False)
         tab._cleanup()

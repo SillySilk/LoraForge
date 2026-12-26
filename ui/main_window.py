@@ -320,6 +320,7 @@ class MainWindow(QMainWindow):
         # When dataset is loaded, sync to train tab
         self._dataset_tab.dataset_loaded.connect(self._on_dataset_loaded)
         self._dataset_tab.pictures_removed.connect(self._on_pictures_removed)
+        self._dataset_tab.set_resolution_source(self._train_tab.resolution)
 
         # Progress rail: navigation + readiness refresh on every step-changing event.
         self._rail.navigate.connect(self._on_rail_navigate)
@@ -1016,6 +1017,7 @@ class MainWindow(QMainWindow):
         dialog = WhosWhoDialog(folder, pack, self._train_tab.box_captions(),
                                self._dataset_tab.get_trigger_word(), self)
         dialog.boxes_toggled.connect(self._train_tab.set_box_captions)
+        dialog.check_requested.connect(lambda: self._dataset_tab.check_boxes(dialog))
         dialog.exec()
         self._show_box_captions()
 

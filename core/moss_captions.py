@@ -116,7 +116,8 @@ def write_for_run(config_path: str) -> str:
                                  if boxed < total else "."))
 
 
-def _write_one(image: Path, folder: str, resolution: int) -> int:
+def parts_for(image: Path, folder: str, resolution: int) -> tuple:
+    """(box caption, ordinary caption) exactly as a run trains on them; "" for a missing one."""
     from PIL import Image
     plain, boxes = _plain_caption(image), ""
     saved = whos_who.read_layout(folder, whos_who.picture_id(str(image)))
@@ -127,6 +128,11 @@ def _write_one(image: Path, folder: str, resolution: int) -> int:
             boxes = compile_layout(saved["draft"], size, resolution)
         except BoxCaptionError:
             boxes = ""
+    return boxes, plain
+
+
+def _write_one(image: Path, folder: str, resolution: int) -> int:
+    boxes, plain = parts_for(image, folder, resolution)
     parts = [p for p in (boxes, plain) if p]
     if not parts:
         raise BoxCaptionError(f"{image.name} has no caption. Run captioning first.")

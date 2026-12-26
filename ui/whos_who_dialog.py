@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame, QGridLayou
 
 from core import named_captions, whos_who as ww
 from core.face_match import FaceFinder, FaceModelError
-from ui.box_view import BoxCheckDialog, name_choices
+from ui.box_view import name_choices
 
 THUMB = 132
 COLUMNS = 5
@@ -117,6 +117,7 @@ class _Tile(QFrame):
 
 class WhosWhoDialog(QDialog):
     boxes_toggled = Signal(bool)
+    check_requested = Signal()      # show the picture window; returns once it is closed
 
     def __init__(self, folder: str, pack: str, boxes_on: bool, trigger: str = "", parent=None):
         super().__init__(parent)
@@ -211,7 +212,7 @@ class WhosWhoDialog(QDialog):
 
     def _check_boxes(self):
         """The other screen can name people too, so this one reads everything again after."""
-        BoxCheckDialog(self._folder, self).exec()
+        self.check_requested.emit()
         for tile in self._tiles:
             tile.setParent(None)
             tile.deleteLater()

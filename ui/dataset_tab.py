@@ -32,6 +32,7 @@ from core import characters as characters_mod
 from core import caption_policy as cp
 from core import named_captions
 from core import recent_folders
+from core import whos_who
 from core.caption_progress import parse_progress
 from core.caption_rules import parse_rules
 from core.caption_runner import CaptionJob, CaptionRunner
@@ -345,6 +346,8 @@ class DatasetTab(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._box_captions = False      # MOSS box captions (set_box_captions)
+        self._resolution_of = lambda: 1024   # the run's, from the Train tab (MainWindow)
+        self._editor = None             # the picture window, while it is open
         self._folder_path = ""
         self._sdscripts_path = ""
         self._image_data = []   # list of dicts from scan_folder
@@ -569,6 +572,12 @@ class DatasetTab(QWidget):
             self._seg_buttons[mode] = b
             seg.addWidget(b)
         filter_row.addLayout(seg)
+
+        self._follow_btn = QPushButton("Follow the run")
+        self._follow_btn.setToolTip("Watch each picture as its boxes and description are finished")
+        self._follow_btn.clicked.connect(self._follow_run)
+        self._follow_btn.setVisible(False)
+        filter_row.addWidget(self._follow_btn)
 
         self._validate_names_btn = QPushButton("Validate Names")
         self._validate_names_btn.setObjectName("btn_primary")
@@ -851,6 +860,8 @@ class DatasetTab(QWidget):
         # Clear existing cards
         self._clear_gallery()
 
+        if self._editor is not None:
+            self._editor.close()         # it holds the old list of pictures
         self._image_data = scan_folder(self._folder_path)
         self._load_characters()
         count = len(self._image_data)
@@ -1347,6 +1358,9 @@ class DatasetTab(QWidget):
         self.captioning_active.emit(True)
         for b in (self._autotag_btn, self._describe_btn, self._combine_btn):
             b.setEnabled(False)
+        self._follow_btn.setVisible(True)
+        if self._editor is not None:
+            self._editor.set_running(True)
         self._caption_bar.setRange(0, 1)
         self._caption_bar.setValue(0)
         self._caption_file.setText("")
@@ -1366,6 +1380,9 @@ class DatasetTab(QWidget):
         self.captioning_active.emit(False)
         for b in (self._autotag_btn, self._describe_btn, self._combine_btn):
             b.setEnabled(True)
+        self._follow_btn.setVisible(False)
+        if self._editor is not None:
+            self._editor.set_running(False)
         self._live_progress.setVisible(False)
         self._clear_processing_frame()
 
@@ -1406,6 +1423,8 @@ class DatasetTab(QWidget):
         self._caption_file.setText(filename)
         self._set_processing_frame(filename)
         self._show_landed_draft(step_key, filename)
+        if self._editor is not None:
+            self._editor.follow(filename)
         self.caption_tick.emit(phase, done, total)
 
     def _show_landed_draft(self, step_key, filename: str):
@@ -1599,6 +1618,8 @@ class DatasetTab(QWidget):
         """Reload from disk after the Characters tab edited things, and refresh cast badges."""
         self._load_characters()
         self._refresh_cast_badges()
+        if self._editor is not None:
+            self._editor.set_characters(self._characters)
 
     def _refresh_cast_badges(self):
         for card in self._cards:
@@ -1608,9 +1629,30 @@ class DatasetTab(QWidget):
             )
 
 
-    def _open_image_editor(self, image_path: str):
+    def set_resolution_source(self, fn):
+        """`fn()` = the training resolution, which decides how boxes are cropped for a run."""
+        self._resolution_of = fn
+
+    def _has_boxes(self) -> bool:
+        return bool(self._folder_path) and (
+            self._box_captions or (Path(self._folder_path) / whos_who.LAYOUTS).is_dir())
+
+    def _follow_run(self):
+        self._open_image_editor("", follow=True)
+
+    def check_boxes(self, parent=None):
+        """Who's who's "Check the boxes…": the picture window on the unchecked ones."""
+        self._open_image_editor("", parent=parent, only_unchecked=True)
+
+    def _open_image_editor(self, image_path: str, parent=None, follow: bool = False,
+                           only_unchecked: bool = False):
         if not self._cards:
             return
+        if self._editor is not None and not only_unchecked:   # open beside a run: use it
+            self._editor.show_image(image_path, follow)
+            return
+        if self._editor is not None:
+            self._editor.close()
         # NB: cards carry a read-only preview since the gallery redesign; the full
         # text lives in caption_text. (Reading the removed _caption_edit here made
         # every gallery click raise inside the slot, so the editor never opened.)
@@ -1620,12 +1662,30 @@ class DatasetTab(QWidget):
             for c in self._cards
         ]
         index = next((i for i, it in enumerate(items) if it["image_path"] == image_path), 0)
-        dlg = ImageEditorDialog(items, index, self._characters, self)
+        boxes = {"folder": self._folder_path, "resolution": self._resolution_of(),
+                 "only_unchecked": only_unchecked} if self._has_boxes() else {}
+        dlg = ImageEditorDialog(items, index, self._characters, parent or self, **boxes)
         dlg.caption_saved.connect(self._on_modal_caption_saved)
         dlg.cast_changed.connect(self._on_modal_cast_changed)
         dlg.recombine_requested.connect(
             lambda path, d=dlg: d.set_caption_text(self._recombine_one(path)))
-        dlg.exec()
+        self._editor = dlg
+        running = self._runner.is_running()
+        if running:
+            dlg.set_running(True)
+        if running and not only_unchecked:
+            # Beside the app, not in front of it: the run has to stay in reach.
+            dlg.finished.connect(self._on_editor_closed)
+            dlg.show()
+            if follow:
+                dlg.show_image("", True)
+        else:
+            dlg.exec()      # Who's who waits for this, and reads the names again after
+            self._editor = None
+
+    def _on_editor_closed(self, _result):
+        self._editor.deleteLater()
+        self._editor = None
 
     def _on_modal_caption_saved(self, txt_path: str, text: str):
         for card in self._cards:
@@ -1895,6 +1955,8 @@ class DatasetTab(QWidget):
 
     def _drop_card(self, name: str):
         """Remove one image's card and refresh the counts, without rebuilding the gallery."""
+        if self._editor is not None:
+            self._editor.drop_picture(name)
         card = self._cards_by_name.pop(name, None)
         if card is None:
             return

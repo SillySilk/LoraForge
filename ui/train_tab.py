@@ -505,6 +505,9 @@ class TrainTab(QWidget):
                 flat[path] = value
         return flat, ""
 
+    def resolution(self) -> int:
+        return int(self._resolution_combo.currentData())
+
     def box_captions(self) -> bool:
         """Train on MOSS boxes too (switched in Home's Who's who; other models ignore it)."""
         return self._box_captions and self._model == "moss"

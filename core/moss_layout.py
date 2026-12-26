@@ -196,7 +196,9 @@ def character_looks_prompt(name: str, omit=frozenset(), clothing: bool = True) -
 
 def with_name(caption: str, name: str) -> str:
     """The caption led by the character's name, added when the model left it off."""
-    return caption if caption.lower().startswith(name.lower()) else f"{name}: {caption}"
+    said = re.sub(r"^(?:an?|the)\s+", "", caption, flags=re.I)
+    return caption if name.lower() in (caption[:len(name)].lower(), said[:len(name)].lower()) \
+        else f"{name}: {caption}"
 
 
 _PLAIN = re.compile(r"[A-Za-z]+\s?\d+|man|woman|boy|girl|child|baby|person|dog|cat", re.I)
@@ -915,12 +917,13 @@ def recheck_text(image, draft: dict, ask, omit=frozenset(), log=print):
 
 def _apply_picks(pick, names: dict, boxes: dict) -> dict:
     """Ask the picker who is who; picked characters' names become their initials in `names`.
-    Returns id -> pick for the picked ones."""
+    Returns id -> pick for the picked ones. Someone picked as an unknown man or woman only
+    gets that name: they have no saved description, so their looks are still read."""
     keys = list(names)
     picks = picks_for(pick, [(names[k], boxes[k]) for k in keys])
     for i, p in picks.items():
         names[keys[i]] = known_tag(p)
-    return {keys[i]: p for i, p in picks.items()}
+    return {keys[i]: p for i, p in picks.items() if not p.get("unknown")}
 
 
 def make_layout(image, ask, omit=frozenset(), log=print, think_find=False, pick=None,

@@ -332,6 +332,7 @@ def make_panel_layout(image, ask, kind: str, omit=frozenset(), log=print, pick=N
     known = picks_for(pick, list(zip(names, boxes)))
     for i, p in known.items():
         names[i] = known_tag(p)
+    known = {i: p for i, p in known.items() if not p.get("unknown")}
     changing = [n for n, c in zip(names, cast) if not c["same_outfit"]]
 
     texts = []

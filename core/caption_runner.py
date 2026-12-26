@@ -313,7 +313,11 @@ class CaptionRunner(QObject):
             return False
         # A picture where everyone named has a face really shows them: the model failed, not
         # the picture. Only one that may be wrongly named is ever removed.
+        # Nor is one whose people were boxed but not told apart: Who's who asks about those.
         shown = {j["image"] for j in jobs if j["people"] and all(p["face"] for p in j["people"])}
+        asked = {j["image"] for j in jobs
+                 if whos_who.who_found(folder, whos_who.picture_id(j["image"]))}
+        shown |= asked
         stuck = [p for p in self._boxes.unboxable if p in waiting]
         good = [p for p in stuck if p in shown]
         stuck = [p for p in stuck if p not in shown]

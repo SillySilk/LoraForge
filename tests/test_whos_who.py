@@ -169,6 +169,11 @@ class _Finder:
         return [Face([10, 10, 60, 70], 0.9, _sig("Jack"))]
 
 
+class _NoFaces:
+    def faces(self, image):
+        return []
+
+
 def _set(tmp_path, *names):
     for i, n in enumerate(names):
         Image.new("RGB", (640, 480), (i * 20, 5, 9)).save(tmp_path / n)

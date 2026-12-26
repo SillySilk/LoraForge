@@ -46,9 +46,10 @@ class Picker:
     """The layout's pick callback, answered from the faces already named. It stops a try
     early when a named person has no box, or with more doubts than `allow` (None = any)."""
 
-    def __init__(self, job: dict, size, allow=None):
+    def __init__(self, job: dict, size, allow=None, match=None):
+        """`match(boxes, names) -> {name: box number}` tells people apart by their looks."""
         from core.moss_layout import canvas_size
-        self.job, self.size, self.allow = job, size, allow
+        self.job, self.size, self.allow, self.match = job, size, allow, match
         self.canvas, self.found, self.placed = canvas_size(*size), [], None
 
     def __call__(self, found):
@@ -56,7 +57,15 @@ class Picker:
         others = self.job.get("others", 0)
         self.found = found
         self.placed = whos_who.place(found, self.job["people"], self.size, self.canvas,
-                                     self.job.get("strangers", ()), others)
+                                     self.job.get("strangers", ()), others,
+                                     self.job.get("kinds", ()), self.job.get("faceless", ()))
+        if self.match and self.placed.missing():
+            boxes = whos_who.open_boxes(found, self.placed, self.job.get("ruled_out", ()),
+                                        self.size, self.canvas)
+            seen = {p["name"] for p in self.job["people"] if p["face"]}
+            self.placed = whos_who.claim(self.placed, self.match(
+                boxes, [n for n in self.placed.missing() if n not in seen]))
+            self.placed = whos_who.last_one(found, self.placed, others)
         if self.placed.missing():
             raise Unplaced(", ".join(self.placed.missing()))
         doubts = whos_who.box_doubts(found, self.placed, self.canvas, others)
@@ -91,7 +100,8 @@ def real_text(image, draft: dict, ask) -> dict:
 
 
 def draft_for(job: dict, ask):
-    """(the picture's layout, who is where), or (None, []). A try that loses a named person
+    """(the picture's layout, who is where), or (None, the people boxed, none of them
+    named, when who is who is what it failed on). A try that loses a named person
     is never kept, and gets two more. One that seems to have missed or merged somebody gets a second try, and
     the first way is only used after all when the second does no better."""
     from PIL import Image
@@ -99,15 +109,21 @@ def draft_for(job: dict, ask):
     from core.whos_who import face_hint
     with Image.open(job["image"]) as im:
         image = im.convert("RGB")
+    seen = []          # the people boxed by the last try that couldn't tell who is who
+
+    def by_looks(boxes, names):
+        from core.looks_match import match
+        return match(image, boxes, {n: job.get("solos", {}).get(n, []) for n in names}, ask, _say)
 
     def attempt(wrong, allow, think=True):
         """(draft, who, what went wrong, whether it was only a doubt)"""
-        pick = Picker(job, image.size, allow)
+        pick = Picker(job, image.size, allow, by_looks)
         try:
             draft = layout_for(image, ask, log=_say, think_find=think, pick=pick,
                                hint=face_hint(job["people"], job.get("strangers", ()),
                                               image.size, wrong))
         except Unplaced as e:
+            seen[:] = unnamed(pick) or seen
             _say(f"[Layout] no box found for {e}.")
             return None, [], [f"no box was found for one of the people ({e})"], False
         except Doubtful as e:
@@ -136,7 +152,16 @@ def draft_for(job: dict, ask):
         # The look-over's own notes can lead the model astray; ask for the boxes directly.
         _say("[Layout] trying a last time, without looking it over first…")
         draft, who, _wrong, _doubt = attempt((), None, think=False)
-    return draft, who
+    return draft, who if draft is not None else list(seen)
+
+
+def unnamed(pick: Picker) -> list:
+    """The people a failed try boxed, for Who's who to ask about; [] when it boxed fewer
+    than are known to be there."""
+    from core.whos_who import who_list
+    if len(pick.found) < len(pick.job["people"]):
+        return []
+    return who_list(pick.found, pick.placed, pick.canvas, {"summary": {"caption": ""}})
 
 
 def run(jobs: list, open_backend, failure) -> int:
@@ -165,18 +190,20 @@ def run(jobs: list, open_backend, failure) -> int:
                 except Exception as e:     # one unreadable picture must not end the night
                     _say(f"[Layout] {type(e).__name__}: {e}")
                 break
-            if draft is not None:
-                out = Path(job["out"])
+            out = Path(job["out"])
+            # Boxes nobody could name are kept for Who's who to ask about, but never in place
+            # of a whole layout made earlier.
+            if draft is not None or (who and not out.is_file()):
                 out.parent.mkdir(parents=True, exist_ok=True)
                 part = out.with_suffix(".part")
                 part.write_text(json.dumps({"image": name, "people": job["mark"], "who": who,
                                             "draft": draft}, ensure_ascii=False, indent=1),
                                 encoding="utf-8")
                 part.replace(out)
-                made += 1
+                made += draft is not None
             _say(f"[Boxes] ({n}/{len(jobs)}) {name}: "
                  + (f"{len(draft['items'])} box(es)" if draft else
-                    "no boxes"))
+                    f"no boxes; {len(who)} people to name in Who's who" if who else "no boxes"))
             if draft is None and answered:
                 _say(NO_BOXES + job["image"])
     finally:

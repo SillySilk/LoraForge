@@ -11,14 +11,16 @@ for who is in a picture: solo pictures teach the faces, and a group picture's fa
 matched against the people its name lists first. A strong likeness to somebody the name
 leaves out still counts: file names miss people in the background.
 
-A face nobody named and no likeness settles stays unnamed: never guessed.
+A face nobody named and no likeness settles stays unnamed: never guessed. Someone the file
+name lists whose face can't be read (a drawing, a turned head) is looked for among the boxes
+by how they look in their solo pictures (core.looks_match).
 """
 import base64
 import functools
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from core.dataset_manager import SUPPORTED_EXTENSIONS
@@ -26,6 +28,9 @@ from core.dataset_manager import SUPPORTED_EXTENSIONS
 FILE = Path(".loraforge") / "whos_who.json"
 LAYOUTS = Path(".loraforge") / "layouts"
 NOBODY = ""            # the user says: not one of the named people
+UNKNOWN_MAN, UNKNOWN_WOMAN = "unknown man", "unknown woman"
+UNKNOWNS = (UNKNOWN_MAN, UNKNOWN_WOMAN)     # the same, and captions call them this
+_MORE = ("", "another ", "a third ", "a fourth ", "a fifth ")
 
 # Measured 2026-12-24 on two real photo sets: different people never passed 0.21, the
 # same person sits around 0.5.
@@ -37,6 +42,7 @@ _BEST_REFS = 3         # likeness = mean of the closest few named photos of that
 SAME_BOX = 0.5         # two boxes sharing this much are the same person's
 SWALLOWED = 0.6        # a box holding this much of someone else's is too big
 
+_SOLOS = 4             # solo pictures offered per person for a comparison by looks
 _SEEDS_TO_JUDGE = 3    # a solo picture's face is checked against this many others or more
 
 YOU, FROM_FILE, MATCHED, UNSURE, STRANGE = "you", "file", "matched", "unsure", "stranger"
@@ -69,6 +75,17 @@ def names_in_file(path) -> dict:
         return None
     people = [n for n in parsed["subjects"] if not n.lower().startswith("unknown")]
     return {"people": people, "others": len(parsed["subjects"]) - len(people)}
+
+
+def number_unknowns(kinds: list) -> list:
+    """What each unknown goes by, so two in one picture never share a name:
+    "unknown man", "another unknown man", ... "" stays ""."""
+    seen, out = {}, []
+    for kind in kinds:
+        n = seen[kind] = seen.get(kind, -1) + 1
+        out.append("" if not kind else
+                   (_MORE[n] if n < len(_MORE) else "one more ") + kind)
+    return out
 
 
 # ---- the saved answers -------------------------------------------------------
@@ -133,7 +150,7 @@ def add_unseen(folder: str, data: dict) -> None:
     for pid, pic in data["pictures"].items():
         kept = [u for u in pic.get("unseen", ()) if u["name"] is not None]
         w, h = pic["size"]
-        for p in (read_layout(folder, pid) or {}).get("who") or ():
+        for p in who_found(folder, pid):
             if p["name"] or p["face"] or not p["box"]:
                 continue
             box = [round(v * s / 1000, 1) for v, s in zip(p["box"], (w, h, w, h))]
@@ -145,7 +162,7 @@ def add_unseen(folder: str, data: dict) -> None:
 def add_people_from_files(folder: str, data: dict) -> None:
     from core import characters
     about = {c.token: c.description for c in characters.load(folder).roster}
-    known = set(person_names(data)) | set(data.get("removed", ()))
+    known = set(person_names(data)) | set(data.get("removed", ())) | set(UNKNOWNS)
     for pic in data["pictures"].values():
         for name in (pic.get("file") or {}).get("people", ()):
             if name not in known:
@@ -197,6 +214,7 @@ def remove_person(data: dict, name: str) -> None:
 class Answer:
     name: str      # "" = nobody named
     how: str       # YOU | MATCHED | UNSURE | STRANGE
+    kind: str = ""     # one of UNKNOWNS, when that is what the user called them
 
 
 def _listed(pic: dict, known: set):
@@ -245,7 +263,8 @@ def resolve(data: dict) -> dict:
     for pid, pic in data["pictures"].items():
         faces, listed = pic["faces"], _listed(pic, known)
         answers = [Answer("", UNSURE) if f["name"] is None else
-                   Answer(f["name"] if f["name"] in known else "", YOU) for f in faces]
+                   Answer(f["name"] if f["name"] in known else "", YOU,
+                          f["name"] if f["name"] in UNKNOWNS else "") for f in faces]
         taken = {a.name for a in answers if a.name}
         open_ = [i for i, f in enumerate(faces) if f["name"] is None]
         names = [n for n in (refs if listed is None else listed) if n in refs and n not in taken]
@@ -306,6 +325,44 @@ def people_in(data: dict, pid: str, answers: dict) -> list:
                   for n in unseen if n in about and n not in have]
 
 
+def strangers_in(data: dict, pid: str, answers: dict) -> list:
+    """[{"box", "face", "kind", "said"}] for the people in a picture nobody named: `kind` is
+    one of UNKNOWNS or "", `said` whether the user ruled out everyone named."""
+    pic = data["pictures"].get(pid) or {}
+    return [{"box": f["box"], "face": True, "kind": a.kind, "said": a.how == YOU}
+            for f, a in zip(pic.get("faces", ()), answers.get(pid, ())) if not a.name] + [
+        {"box": u["box"], "face": False, "kind": u["name"] if u["name"] in UNKNOWNS else "",
+         "said": True} for u in pic.get("unseen", ())
+        if u["name"] == NOBODY or u["name"] in UNKNOWNS] + [
+        {"box": [0, 0, *pic["size"]], "face": False, "kind": pic["whole"], "said": True}
+        for _ in (1,) if pic.get("whole") in UNKNOWNS]
+
+
+def picture_mark(people: list, strangers: list) -> str:
+    """Changes whenever a picture's boxes and description would call somebody else something
+    else. Pictures without a man or woman picked as unknown keep the mark they always had."""
+    kinds = [{"box": s["box"], "kind": s["kind"]} for s in strangers if s["kind"]]
+    return fingerprint(people + kinds)
+
+
+def solo_pictures(folder: str, data: dict) -> dict:
+    """{name: [paths]} of pictures that show one named person and nobody else, spread over
+    the set, to compare a boxed person with."""
+    known, out = set(person_names(data)), {}
+    for image in pictures(folder):
+        pid = picture_id(image)
+        pic = data["pictures"].get(pid)
+        if not pic or len(pic["faces"]) > 1 or len(who_found(folder, pid)) > 1:
+            continue
+        said = pic["faces"][0]["name"] if pic["faces"] else pic.get("whole")
+        listed = _listed(pic, known) or []
+        if said is None and len(listed) == 1 and not pic["file"]["others"]:
+            said = listed[0]
+        if said in known:
+            out.setdefault(said, []).append(image)
+    return {n: found[::max(1, len(found) // _SOLOS)][:_SOLOS] for n, found in out.items()}
+
+
 def needs_user(data: dict, pid: str, answers: dict) -> bool:
     """True when nothing settles a face, or a picture has no face and nobody listed."""
     pic = data["pictures"][pid]
@@ -342,18 +399,32 @@ class Placed:
     owner: dict        # index -> the number of their box
     faces: list        # each one's face in canvas pixels, None when none was seen
     people: list
+    kinds: tuple = ()          # what each stranger was called, "" when nothing
+    looks: frozenset = frozenset()     # people matched by how they look, not by face
 
     def picks(self) -> dict:
-        return {n: _pick(self.people[i]) for i, n in self.owner.items() if i < len(self.people)}
+        out = {n: _pick(self.people[i]) for i, n in self.owner.items() if i < len(self.people)}
+        for (i, n), name in zip(self._called(), number_unknowns(
+                [self.kinds[i - len(self.people)] for i, _n in self._called()])):
+            out[n] = {"abbr": "", "name": name, "description": "", "unknown": True}
+        return out
+
+    def _called(self) -> list:
+        first = len(self.people)
+        return [(i, n) for i, n in sorted(self.owner.items())
+                if i >= first and i - first < len(self.kinds) and self.kinds[i - first]]
 
     def missing(self) -> list:
         return [p["name"] for i, p in enumerate(self.people) if i not in self.owner]
 
 
-def place(found: list, people: list, size, canvas, strangers=(), others: int = 0) -> Placed:
+def place(found: list, people: list, size, canvas, strangers=(), others: int = 0,
+          kinds=(), faceless=()) -> Placed:
     """Match faces to the layout's character boxes. `found` is moss_cast.found_list
     (boxes in canvas pixels), `size` the picture's own size, `strangers` the face boxes of
-    people nobody named, `others` how many unnamed people the file name mentions."""
+    people nobody named, `others` how many unnamed people the file name mentions. `kinds`
+    says what the user called each stranger; `faceless` is [{"box", "kind"}] for the ones
+    the user ruled out without a face."""
     sx, sy = canvas[0] / size[0], canvas[1] / size[1]
     scaled = lambda b: None if b is None else [b[0] * sx, b[1] * sy, b[2] * sx, b[3] * sy]
     faces = [scaled(f) for f in [p["face"] for p in people] + list(strangers)]
@@ -376,14 +447,81 @@ def place(found: list, people: list, size, canvas, strangers=(), others: int = 0
     for _cost, i, n in sorted(pairs) + sorted(spots):
         if i not in owner and n not in owner.values():
             owner[i] = n
-    # One person without a face and one box without a face: they are each other's (a turned
-    # head, a panel), unless it could be a stranger the file name mentions.
-    left = [i for i in range(len(people)) if i not in owner]
-    free = [f for f in found if f["n"] not in owner.values()]
-    if len(left) == 1 and len(free) == 1 and others <= len(strangers) and (
-            faces[left[0]] is None or not free[0].get("bbox")):
-        owner[left[0]] = free[0]["n"]
-    return Placed(owner, faces, people)
+    placed = called(found, Placed(owner, faces, people, tuple(kinds)), faceless, size, canvas)
+    return last_one(found, placed, others)
+
+
+def last_one(found: list, placed: Placed, others: int) -> Placed:
+    """One person without a face and one box without a face: they are each other's (a turned
+    head, a panel), unless it could be a stranger the file name mentions."""
+    strangers = len(placed.faces) - len(placed.people)
+    left = [i for i in range(len(placed.people)) if i not in placed.owner]
+    free = [f for f in found if f["n"] not in placed.owner.values()]
+    if len(left) == 1 and len(free) == 1 and others <= strangers and (
+            placed.faces[left[0]] is None or not free[0].get("bbox")):
+        return replace(placed, owner={**placed.owner, left[0]: free[0]["n"]})
+    return placed
+
+
+def called(found: list, placed: Placed, spots: list, size, canvas) -> Placed:
+    """`placed`, with the people the user ruled out without a face given the boxes they were
+    found in. `spots` is [{"box", "kind"}]."""
+    sx, sy = canvas[0] / size[0], canvas[1] / size[1]
+    owner, faces, kinds = dict(placed.owner), list(placed.faces), list(placed.kinds)
+    kinds += [""] * (len(faces) - len(placed.people) - len(kinds))
+    for s in spots:
+        b = s["box"]
+        box = [b[0] * sx, b[1] * sy, b[2] * sx, b[3] * sy]
+        near = sorted((-_overlap(box, f["bbox"]), f["n"]) for f in found
+                      if f.get("bbox") and f["n"] not in owner.values())
+        if near and -near[0][0] >= SAME_BOX:
+            owner[len(faces)] = near[0][1]
+            faces.append(None)
+            kinds.append(s["kind"])
+    return replace(placed, owner=owner, faces=faces, kinds=tuple(kinds))
+
+
+def open_boxes(found: list, placed: Placed, ruled_out, size, canvas) -> dict:
+    """{box number: box in the picture's own pixels} a missing person could still be in: not
+    a named person's, nor one the user said is somebody else (`ruled_out`, their face or
+    body boxes)."""
+    fx, fy = size[0] / canvas[0], size[1] / canvas[1]
+    named = {n for i, n in placed.owner.items() if i < len(placed.people)}
+    out = {}
+    for f in found:
+        if not f.get("bbox") or f["n"] in named:
+            continue
+        x1, y1, x2, y2 = f["bbox"]
+        box = [x1 * fx, y1 * fy, x2 * fx, y2 * fy]
+        faces = [r["box"] for r in ruled_out if r["face"]]
+        bodies = [r["box"] for r in ruled_out if not r["face"]]
+        if any(_holds(box, r) for r in faces) or any(_overlap(box, r) >= SAME_BOX for r in bodies):
+            continue
+        out[f["n"]] = box
+    return out
+
+
+def claim(placed: Placed, claims: dict) -> Placed:
+    """`placed` with {name: box number} settled by looks. A face in such a box that nothing
+    had put a name to is that person's, so it stops counting as a stranger's."""
+    first = len(placed.people)
+    owner, faces = dict(placed.owner), list(placed.faces)
+    kinds, gone, matched = list(placed.kinds), set(), set(placed.looks)
+    kinds += [""] * (len(faces) - first - len(kinds))
+    for i, p in enumerate(placed.people):
+        n = claims.get(p["name"])
+        if n is None or i in owner:
+            continue
+        for j in [j for j, m in owner.items() if m == n and j >= first]:
+            faces[i] = faces[j]
+            gone.add(j)
+            del owner[j]
+        owner[i] = n
+        matched.add(p["name"])
+    keep = [j for j in range(len(faces)) if j not in gone]
+    return replace(placed, owner={k: owner[j] for k, j in enumerate(keep) if j in owner},
+                   faces=[faces[j] for j in keep], looks=frozenset(matched),
+                   kinds=tuple(kinds[j - first] for j in keep if j >= first))
 
 
 def place_people(found: list, people: list, size, canvas, strangers=(), others: int = 0):
@@ -442,15 +580,20 @@ def who_list(found: list, placed: Placed, canvas, draft: dict) -> list:
     "box" (0 to 1000), "where", "looks"}."""
     from core.moss_layout import placement
     picks, seen = placed.picks(), {n for i, n in placed.owner.items() if placed.faces[i]}
+    unknown = {n for n, p in picks.items() if p.get("unknown")}
     lines = draft["summary"]["caption"].split("\n")[1:]
     out = []
     for f in sorted(found, key=lambda f: (f["bbox"][0] + f["bbox"][2]) if f.get("bbox") else 0):
         name, box = picks[f["n"]]["name"] if f["n"] in picks else "", f.get("bbox")
         called = name or f["name"]
-        looks = next((l for l in lines if re.match(rf"{re.escape(called)}(?!\w)", l)), "")
+        if f["n"] in unknown:
+            name = ""
+        looks = next((l for l in lines
+                      if re.match(rf"(?:an? |the )?{re.escape(called)}(?!\w)", l, re.I)), "")
         if name:
             looks = looks[len(name):].lstrip(" ,:")
-        out.append({"name": name, "label": "" if name else f["name"], "face": f["n"] in seen,
+        out.append({"name": name, "label": "" if name else called, "face": f["n"] in seen,
+                    "unknown": f["n"] in unknown, "looks_match": name in placed.looks,
                     "box": [round(v * 1000 / s) for v, s in zip(box, canvas * 2)] if box else None,
                     "where": placement(box, *canvas) if box else "", "looks": looks})
     return out
@@ -480,11 +623,104 @@ def read_layout(folder: str, pid: str):
     return d if isinstance(d, dict) and isinstance(d.get("draft"), dict) else None
 
 
+def _raw_layout(folder: str, pid: str) -> dict:
+    try:
+        d = json.loads(layout_path(folder, pid).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def who_found(folder: str, pid: str) -> list:
+    """The people boxed in a picture, also when its layout was given up on because nobody
+    could tell who was who: the user can."""
+    return _raw_layout(folder, pid).get("who") or []
+
+
+def who_or_draft(folder: str, pid: str) -> bool:
+    """Is there anything to look at for this picture?"""
+    d = _raw_layout(folder, pid)
+    return bool(d.get("who") or d.get("draft"))
+
+
+def is_checked(folder: str, pid: str) -> bool:
+    return bool(_raw_layout(folder, pid).get("checked"))
+
+
+def set_checked(folder: str, pid: str, yes: bool) -> None:
+    """Remember that the user looked at a picture's boxes. New boxes start unchecked."""
+    d = _raw_layout(folder, pid)
+    if d:
+        d["checked"] = yes
+        _write_layout(folder, pid, d)
+
+
+def redo_boxes(folder: str, pid: str) -> None:
+    """Have the next run make a picture's boxes again."""
+    d = _raw_layout(folder, pid)
+    if d:
+        d.update(people="", checked=False)
+        _write_layout(folder, pid, d)
+
+
+def _write_layout(folder: str, pid: str, d: dict) -> None:
+    out = layout_path(folder, pid)
+    part = out.with_suffix(".part")
+    part.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    part.replace(out)
+
+
+def name_box(data: dict, pid: str, box: list, name) -> None:
+    """The user says who is in a box (0 to 1000). Their face is named when the box has one of
+    its own, else the box itself is. A name moves here from wherever else it was."""
+    pic = data["pictures"][pid]
+    w, h = pic["size"]
+    mine = [round(v * s / 1000, 1) for v, s in zip(box, (w, h, w, h))]
+    if name and name not in UNKNOWNS:
+        for f in pic["faces"] + pic.get("unseen", []):
+            if f["name"] == name:
+                f["name"] = None
+    pic["unseen"] = [u for u in pic.get("unseen", ()) if _overlap(u["box"], mine) < SAME_BOX]
+    face = _face_in(pic, mine)
+    if face:
+        face["name"] = name
+    else:
+        pic["unseen"].append({"box": mine, "name": name})
+
+
+def _face_in(pic: dict, box):
+    """The face a box belongs to: the one nearest its top middle, None when it holds none."""
+    held = [f for f in pic["faces"] if _holds(box, f["box"])]
+    return min(held, default=None, key=lambda f: abs(
+        (f["box"][0] + f["box"][2] - box[0] - box[2]) / 2) / (box[2] - box[0])
+        + (f["box"][1] - box[1]) / (box[3] - box[1]))
+
+
+def box_answers(data: dict, pid: str, who: list) -> list:
+    """Who each boxed person is now, None when nobody knows: the user's answer, else the
+    name their box was made with, unless the user has since put that name elsewhere."""
+    pic = data["pictures"][pid]
+    w, h = pic["size"]
+    said = []
+    for p in who:
+        name = None
+        if p["box"]:
+            mine = [v * s / 1000 for v, s in zip(p["box"], (w, h, w, h))]
+            face = _face_in(pic, mine)
+            name = face["name"] if face else next(
+                (u["name"] for u in pic.get("unseen", ()) if _overlap(u["box"], mine) >= SAME_BOX),
+                None)
+        said.append(name)
+    return [s if s is not None else p["name"] if p["name"] and p["name"] not in said else None
+            for s, p in zip(said, who)]
+
+
 def marks(folder: str) -> dict:
     """{picture: fingerprint of the people known to be in it now}."""
     data = load(folder)
     answers = resolve(data)
-    return {i: fingerprint(people_in(data, picture_id(i), answers)) for i in pictures(folder)}
+    return {i: picture_mark(people_in(data, picture_id(i), answers),
+                            strangers_in(data, picture_id(i), answers)) for i in pictures(folder)}
 
 
 def layout_jobs(folder: str, redo: bool = False) -> list:
@@ -492,18 +728,25 @@ def layout_jobs(folder: str, redo: bool = False) -> list:
     its people were (re)named, or one that doesn't say who is where. `redo` = every picture."""
     data = load(folder)
     answers = resolve(data)
-    jobs = []
+    jobs, solos = [], None
     for image in pictures(folder):
         pid = picture_id(image)
         people = people_in(data, pid, answers)
-        mark = fingerprint(people)
+        strangers = strangers_in(data, pid, answers)
+        mark = picture_mark(people, strangers)
         done = None if redo else read_layout(folder, pid)
         if done is None or done.get("people") != mark or "who" not in done:
+            unseen = [p["name"] for p in people if not p["face"]]
+            if unseen and solos is None:
+                solos = solo_pictures(folder, data)
             jobs.append({"image": image, "out": str(layout_path(folder, pid)),
-                         "people": people, "mark": mark, "strangers": [
-                             f["box"] for f, a in zip(
-                                 data["pictures"].get(pid, {}).get("faces", ()),
-                                 answers.get(pid, ())) if not a.name],
+                         "people": people, "mark": mark,
+                         "strangers": [s["box"] for s in strangers if s["face"]],
+                         "kinds": [s["kind"] for s in strangers if s["face"]],
+                         "faceless": [s for s in strangers if not s["face"]],
+                         "ruled_out": [s for s in strangers if s["said"]],
+                         "solos": {n: [i for i in solos.get(n, ()) if i != image]
+                                   for n in unseen},
                          "others": (data["pictures"].get(pid, {}).get("file") or {})
                          .get("others", 0)})
     return jobs

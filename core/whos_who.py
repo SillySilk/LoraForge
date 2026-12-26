@@ -748,16 +748,16 @@ def marks(folder: str) -> dict:
         strangers_in(data, picture_id(i), answers)) for i in pictures(folder)}
 
 
-def layout_jobs(folder: str, redo: bool = False) -> list:
+def layout_jobs(folder: str, redo: bool = False, only=None) -> list:
     """What the box step still has to do: pictures with no layout, one made before
     its people were (re)named, or one that doesn't say who is where. `redo` = every picture.
-    Boxes the user edited are never on the list."""
+    Boxes the user edited are never on the list. `only` = just these pictures."""
     data = load(folder)
     answers = resolve(data)
     jobs, solos = [], None
     for image in pictures(folder):
         pid = picture_id(image)
-        if raw_layout(folder, pid).get("edited"):
+        if raw_layout(folder, pid).get("edited") or (only is not None and image not in only):
             continue
         people = people_in(data, pid, answers)
         strangers = strangers_in(data, pid, answers)
@@ -778,6 +778,27 @@ def layout_jobs(folder: str, redo: bool = False) -> list:
                          "others": (data["pictures"].get(pid, {}).get("file") or {})
                          .get("others", 0)})
     return jobs
+
+
+def names_job(folder: str, image: str) -> dict:
+    """What "Rerun names" has to settle in one boxed picture: {"boxes": {index in its `who`:
+    box in pixels}, "solos": {name: [paths]}}. A name that came from a face or from the user
+    is settled; one that was only matched by looks is looked at again."""
+    pid, data = picture_id(image), load(folder)
+    raw, pic = raw_layout(folder, pid), data["pictures"].get(pid)
+    who = [p for p in raw.get("who") or [] if p["box"]]
+    if not pic or raw.get("edited"):
+        return {"boxes": {}, "solos": {}}
+    said = box_answers(data, pid, [{**p, "name": ""} for p in who])
+    held = [s if s is not None else p["name"] if p["name"] and not p.get("looks_match")
+            and p["name"] not in said else None for s, p in zip(said, who)]
+    w, h = pic["size"]
+    boxes = {i: [v * s / 1000 for v, s in zip(p["box"], (w, h, w, h))]
+             for i, p in enumerate(who) if held[i] is None}
+    left = [p["name"] for p in people_in(data, pid, resolve(data)) if p["name"] not in held]
+    solos = solo_pictures(folder, data) if boxes and left else {}
+    return {"image": image, "boxes": boxes if left else {},
+            "solos": {n: [i for i in solos.get(n, ()) if i != image] for n in left}}
 
 
 def summary(data: dict, answers: dict = None) -> dict:

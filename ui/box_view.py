@@ -129,6 +129,7 @@ class BoxPane(QWidget):
     """Everything about one picture's boxes, beside the BoxPicture it draws them on."""
     changed = Signal()        # this picture's boxes or names changed
     confirmed = Signal()      # "Looks right"
+    names_again = Signal(str) # the picture's path; pressed while it runs = stop
 
     def __init__(self, folder: str, picture: BoxPicture, parent=None):
         super().__init__(parent)
@@ -172,14 +173,21 @@ class BoxPane(QWidget):
         self._right = QPushButton("Looks right")
         self._right.setObjectName("btn_start")
         self._right.clicked.connect(self._confirm)
+        self._names = QPushButton("Rerun names")
+        self._names.setToolTip("Look at this picture again for nothing but who is who, against "
+                               "everyone's solo pictures, then write its description again with "
+                               "the names in it.")
+        self._names.clicked.connect(lambda: self.names_again.emit(self._path))
+        self._looking = False
         self._note = _words("")
         forge, foot = QHBoxLayout(), QHBoxLayout()
         forge.addWidget(self._edit)
         forge.addWidget(self._fetch)
+        foot.addWidget(self._names)
         foot.addWidget(self._again)
         foot.addStretch()
         foot.addWidget(self._right)
-        for b in (self._edit, self._fetch, self._again, self._right):
+        for b in (self._edit, self._fetch, self._names, self._again, self._right):
             b.setAutoDefault(False)
 
         col = QVBoxLayout(self)
@@ -202,6 +210,26 @@ class BoxPane(QWidget):
         """A run writes boxes itself: only looking and naming are safe meanwhile."""
         self._running = on
         self._buttons()
+
+    def set_looking(self, on: bool, note: str = ""):
+        """"Rerun names" is at work on a picture."""
+        self._looking = on
+        self._buttons()
+        self._note.setText(note)
+
+    def people(self) -> list:
+        return self._who
+
+    def apply_names(self, found: dict):
+        """{index in people(): name}, agreed to by the user."""
+        self.reload_names()
+        now = self._names_now()
+        for i, name in found.items():
+            if now[i] != name:
+                ww.name_box(self._data, self._pid, self._who[i]["box"], name)
+        ww.save(self._folder, self._data)
+        self._read()
+        self.changed.emit()
 
     # ---- the picture ----
     def show_picture(self, path: str):
@@ -243,6 +271,9 @@ class BoxPane(QWidget):
         self._fetch.setEnabled(boxed and state != "old" and not self._running)
         self._again.setEnabled((boxed or bool(self._who)) and state != "old" and not self._running)
         self._right.setEnabled((boxed or bool(self._who)) and not self._running)
+        self._names.setText("Stop" if self._looking else "Rerun names")
+        self._names.setEnabled(self._looking or (not self._running and
+                                                 self._pid in self._data["pictures"]))
 
     def _person(self, i: int, p: dict, names: list) -> QWidget:
         box = QWidget()

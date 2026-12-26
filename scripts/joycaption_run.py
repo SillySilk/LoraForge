@@ -336,6 +336,8 @@ def main():
                         help="tell the model who is where, from the set's box layouts")
     parser.add_argument("--redo_file", default="",
                         help="a text file of pictures to describe again, one path per line")
+    parser.add_argument("--only_redo", action="store_true",
+                        help="describe the pictures in --redo_file and no others")
     parser.add_argument("--gguf_model", default="",
                         help="a local .gguf model; runs through llama.cpp instead of transformers")
     parser.add_argument("--gguf_mmproj", default="", help="the GGUF model's vision (mmproj) file")
@@ -360,6 +362,8 @@ def main():
     redo = {Path(p).name for p in Path(args.redo_file).read_text(encoding="utf-8").splitlines()
             } if args.redo_file else set()
     for img in images:
+        if args.only_redo and img.name not in redo:
+            continue
         sidecar = img.with_suffix(args.ext)
         if sidecar.is_file() and sidecar.read_text(encoding="utf-8").strip() and not (
                 args.overwrite or img.name in redo):

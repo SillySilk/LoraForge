@@ -155,6 +155,16 @@ def names_told(folder, image, data=None) -> list:
     return data.get(whos_who.picture_id(image), {}).get("names", []) if data else []
 
 
+def edited_by_hand(image) -> bool:
+    """A caption that no longer holds the description it was built from."""
+    try:
+        said, txt = (" ".join(Path(image).with_suffix(ext).read_text(encoding="utf-8").split())
+                     for ext in (".nl", ".txt"))
+    except OSError:
+        return Path(image).with_suffix(".txt").is_file()
+    return bool(txt) and said not in txt
+
+
 def _nameless(image, subject: str) -> bool:
     """A description written before anyone was boxed, that leaves out somebody who now is.
     One whose caption no longer holds it was edited by hand, and is left alone."""
@@ -165,11 +175,10 @@ def _nameless(image, subject: str) -> bool:
     if not names:
         return False
     try:
-        said, txt = (" ".join(Path(image).with_suffix(ext).read_text(encoding="utf-8").split())
-                     for ext in (".nl", ".txt"))
+        said = Path(image).with_suffix(".nl").read_text(encoding="utf-8").strip()
     except OSError:
         return False
-    return bool(said) and said in txt and any(p.startswith("it never names")
+    return bool(said) and not edited_by_hand(image) and any(p.startswith("it never names")
                                               for p in problems(said, [{"name": n} for n in names]))
 
 

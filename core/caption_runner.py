@@ -98,6 +98,9 @@ class CaptionJob:
     # person only for a character; a concept's name goes on the item and a style's on
     # nothing (characters.describe_prompt_for_image), so neither is learned as a person.
     subject_type: str = "character"
+    # Just these pictures, described again whatever they have (the picture window's Rerun
+    # names). None = the whole set, by `policy`.
+    only: list = None
 
     def combine_prefix(self) -> str:
         """What `combine_all(prefix=...)` receives. The trigger is NOT a separate
@@ -114,6 +117,10 @@ def plan_stages(job: CaptionJob, state) -> list:
             raise ValueError(
                 f"unknown caption stage {stage!r} in job.chain — must be one of "
                 f"{VALID_STAGES}")
+    if job.only is not None:
+        boxes = [j["image"] for j in whos_who.layout_jobs(job.dataset_folder, only=job.only)]
+        return ([("layout", boxes)] if boxes and "layout" in job.chain else []) + [
+            (s, list(job.only)) for s in ("describe", "combine") if s in job.chain]
     if "layout" in job.chain:
         # Boxes come first: the descriptions are told who they found where. They keep their
         # own record of what is done, so a set whose captions are finished can still have
@@ -198,9 +205,10 @@ class CaptionRunner(QObject):
             self.log_line.emit("[Caption] every image already captioned — nothing to do.")
             self.finished.emit(True)
             return True
-        caption_manifest.record_settings(
-            job.dataset_folder, job.trigger, job.prefix, job.order, job.chain,
-            caption_style=job.caption_style)
+        if job.only is None:
+            caption_manifest.record_settings(
+                job.dataset_folder, job.trigger, job.prefix, job.order, job.chain,
+                caption_style=job.caption_style)
         if any(stage in ("describe", "layout") for stage, _ in self._stages):
             self._warn_if_vram_low()
         self._running = True
@@ -273,7 +281,9 @@ class CaptionRunner(QObject):
                 named["use_boxes"] = True
                 redo = [i for i in named_captions.outdated(job.dataset_folder, job.subject_type)
                         if i in images]
-                if redo:
+                if job.only is not None:
+                    named.update(redo_file=self._write_only_file(images), only_redo=True)
+                elif redo:
                     named["redo_file"] = self._write_only_file(redo)
             self._joy.start(sdscripts_path=job.sdscripts_path,
                             image_folder=job.dataset_folder,
@@ -306,6 +316,8 @@ class CaptionRunner(QObject):
         one stuck picture would otherwise always read as a total failure. False only when
         most of the set has no boxes."""
         folder = self._job.dataset_folder
+        if self._job.only is not None:       # one picture, asked for: never binned
+            return not whos_who.layout_jobs(folder, only=self._job.only)
         total = len(whos_who.pictures(folder))
         jobs = whos_who.layout_jobs(folder)
         waiting = {j["image"] for j in jobs}
@@ -363,7 +375,7 @@ class CaptionRunner(QObject):
         if stage == "layout" and ok:
             ok = self._settle_boxes()
             images = [i for i in images if Path(i).is_file()]
-            if ok and self._job.policy == cp.KEEP:
+            if ok and self._job.policy == cp.KEEP and self._job.only is None:
                 # People boxed just now may be missing from a description made earlier.
                 chain = [s for s in self._job.chain if s != "layout"]
                 self._stages = _with_outdated(self._stages, chain, named_captions.outdated(

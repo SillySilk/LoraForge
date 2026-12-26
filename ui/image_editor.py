@@ -56,6 +56,7 @@ def trained_text(image: Path, folder: str, resolution: int, raw: bool) -> str:
 class ImageEditorDialog(QDialog):
     caption_saved = Signal(str, str)     # (txt_path, text)
     cast_changed = Signal(str)           # (image_name)
+    names_requested = Signal(str)       # look again at who is who in this picture
     recombine_requested = Signal(str)    # (image_path) — rebuild .txt from sidecars
 
     def __init__(self, items, index, characters, parent=None, folder="", resolution=0,
@@ -95,7 +96,7 @@ class ImageEditorDialog(QDialog):
     def _current(self):
         return self._items[self._index] if self._items else None
 
-    def _image_name(self):
+    def image_name(self):
         c = self._current()
         return Path(c["image_path"]).name if c else ""
 
@@ -160,6 +161,7 @@ class ImageEditorDialog(QDialog):
             self._boxes = BoxPane(self._folder, self._picture)
             self._boxes.changed.connect(self._show_trained)
             self._boxes.confirmed.connect(self._on_confirmed)
+            self._boxes.names_again.connect(self._ask_names)
             self._stack.addWidget(self._boxes)
         caption_page = QWidget()
         right = QVBoxLayout(caption_page)
@@ -289,6 +291,14 @@ class ImageEditorDialog(QDialog):
         self._index = self._items.index(here) if here in self._items else 0
         self._load_current()
 
+    def _ask_names(self, path: str):
+        self._flush_caption()
+        self._flush_sidecars()
+        self.names_requested.emit(path)
+
+    def boxes(self) -> BoxPane:
+        return self._boxes
+
     def _unchecked(self, path: str) -> bool:
         pid = ww.picture_id(path)
         return ww.who_or_draft(self._folder, pid) and not ww.is_checked(self._folder, pid)
@@ -337,7 +347,7 @@ class ImageEditorDialog(QDialog):
             if at is None:
                 return
             self._index = at
-        elif name != self._image_name():
+        elif name != self.image_name():
             return
         self._from_disk()
 
@@ -350,7 +360,7 @@ class ImageEditorDialog(QDialog):
     def drop_picture(self, path: str):
         """The picture is gone: a run or the gallery sent it to the Recycle Bin."""
         gone = Path(path).name
-        if self._image_name() == gone:
+        if self.image_name() == gone:
             self._save_timer.stop()          # its files must not be written back
             self._sidecar_timer.stop()
             self._dirty = self._sidecars_dirty = False
@@ -389,7 +399,7 @@ class ImageEditorDialog(QDialog):
         self._picture.show_picture(c["image_path"], [])
         if self._folder:
             self._boxes.show_picture(c["image_path"])
-        name = self._image_name()
+        name = self.image_name()
         self._name_label.setText(name)
         self._counter.setText(f"{self._index + 1} / {len(self._items)}")
         self._prev_btn.setEnabled(len(self._items) > 1)
@@ -494,7 +504,7 @@ class ImageEditorDialog(QDialog):
                 w.setParent(None)
                 w.deleteLater()
         self._cast_checks = []
-        name = self._image_name()
+        name = self.image_name()
         entry = self._chars.assignments.get(name, {"present": [], "oneoffs": []})
         present = set(entry.get("present", []))
         oneoffs = entry.get("oneoffs", [])
@@ -517,7 +527,7 @@ class ImageEditorDialog(QDialog):
         self._oneoff_desc.blockSignals(False)
 
     def _commit_cast(self, *_):
-        name = self._image_name()
+        name = self.image_name()
         if not name:
             return
         present = [tok for tok, cb in self._cast_checks if cb.isChecked()]

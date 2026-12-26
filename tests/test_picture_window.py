@@ -98,13 +98,13 @@ def test_a_run_locks_the_window_and_follow_moves_it(folder):
     w._follow.setChecked(False)
     assert not d._fetch.isEnabled() and not d._again.isEnabled() and w._caption_edit.isReadOnly()
     w.follow("Janet_001_Character.png")
-    here = w._image_name()
+    here = w.image_name()
     w.show_image("", True)
     other = next(n for n in ("Jack_001_Character.png", PAIR) if n != here)
     txt = (Path(folder) / other).with_suffix(".txt")
     txt.write_text("Fresh from the run.", encoding="utf-8")
     w.follow(other)
-    assert w._image_name() == other and w._caption_edit.toPlainText() == "Fresh from the run."
+    assert w.image_name() == other and w._caption_edit.toPlainText() == "Fresh from the run."
     w._go(1)
     assert not w._follow.isChecked()
     w.set_running(False)
@@ -233,7 +233,7 @@ def test_the_gallery_opens_it_beside_a_run_and_in_front_otherwise(folder, monkey
     ed = t._editor
     assert ed is not None and ed._follow.isChecked()
     t._on_runner_tick("Boxes", 1, 3, PAIR)
-    assert ed._image_name() == PAIR
+    assert ed.image_name() == PAIR
     opened = []
     monkeypatch.setattr(ImageEditorDialog, "exec", lambda s: opened.append(s._only.isChecked()))
     t.check_boxes()                       # Who's who waits for it, so it is never left beside

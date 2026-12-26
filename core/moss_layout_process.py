@@ -178,6 +178,9 @@ class MossLayoutSetProcess(MossLayoutProcess):
         if self.is_running():
             return
         self.unboxable = []
+        self._start_file(sdscripts_path, "moss_layout_set_run.py", jobs, model_id, cache_dir)
+
+    def _start_file(self, sdscripts_path: str, script: str, jobs, model_id: str, cache_dir: str):
         import os
         import tempfile
         from core.env import subprocess_python
@@ -185,7 +188,7 @@ class MossLayoutSetProcess(MossLayoutProcess):
         fd, self._jobs_file = tempfile.mkstemp(prefix="af_boxes_", suffix=".json")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(jobs, f, ensure_ascii=False)
-        script = str(Path(__file__).resolve().parents[1] / "scripts" / "moss_layout_set_run.py")
+        script = str(Path(__file__).resolve().parents[1] / "scripts" / script)
         extra = resolve_run_inputs("", model_id)
         self._launch(subprocess_python(sdscripts_path), build_set_args(
             script, self._jobs_file, model_id, cache_dir, extra["gguf_model"],
@@ -193,4 +196,27 @@ class MossLayoutSetProcess(MossLayoutProcess):
 
     def _on_finished(self, exit_code: int, status):
         Path(self._jobs_file).unlink(missing_ok=True)
+        super()._on_finished(exit_code, status)
+
+
+class MossNamesProcess(MossLayoutSetProcess):
+    """One picture looked at again for who is who: scripts/moss_names_run.py."""
+
+    def start_names(self, sdscripts_path: str, job: dict, model_id: str = "",
+                    cache_dir: str = ""):
+        import os
+        import tempfile
+        if self.is_running():
+            return
+        fd, self._out = tempfile.mkstemp(prefix="af_names_", suffix=".json")
+        os.close(fd)
+        self.found = None      # {box index: name}, None when the look itself failed
+        self._start_file(sdscripts_path, "moss_names_run.py", {**job, "out": self._out},
+                         model_id, cache_dir)
+
+    def _on_finished(self, exit_code: int, status):
+        text = Path(self._out).read_text(encoding="utf-8")
+        Path(self._out).unlink()
+        if exit_code == 0 and text:
+            self.found = {i: name for name, i in json.loads(text).items()}
         super()._on_finished(exit_code, status)

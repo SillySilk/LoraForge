@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QSettings, QSize, QTimer, Signal
@@ -42,6 +43,7 @@ from core.dataset_manager import (
 )
 from core.tagger import TaggerProcess, TAGGER_MODELS, read_tagger_defaults
 from core.joycaption import JoyCaptionProcess
+from core.moss_layout_process import MossNamesProcess, layout_model_problem
 from core.describe_models import read_describe_defaults
 from core.settings import SETTINGS_ORG, SETTINGS_APP, AppSettings
 from ui.image_editor import ImageEditorDialog
@@ -377,6 +379,10 @@ class DatasetTab(QWidget):
         self._runner.stage_done.connect(self._on_stage_done)
         self._runner.pictures_removed.connect(self._on_pictures_removed)
         self._runner.finished.connect(self._on_caption_finished)
+        self._names = MossNamesProcess(self)      # the picture window's Rerun names
+        self._names.log_line.connect(self._on_runner_log)
+        self._names.finished.connect(self._on_names_looked)
+        self._names_path = ""     # the picture it is at work on, through to its description
         self._auto_mode = False   # True while the Home pipeline runs the chain headless
         self._start_cancelled = False  # True when the user cancelled the conflict dialog
         self._active_chain = None  # job.chain of the in-flight runner run -> phase_text()
@@ -1141,6 +1147,10 @@ class DatasetTab(QWidget):
             self._on_runner_log("[Stop] Stopping captioning — finishing the current image…")
             self._runner.stop()
             return
+        if self._names.is_running():
+            self._caption_stopped = True
+            self._names.stop()
+            return
         if self._active_caption_proc and self._active_caption_proc.is_running():
             self._caption_stopped = True
             self._on_tagger_log("[Stop] Stopping captioning — finishing the current image…")
@@ -1227,7 +1237,7 @@ class DatasetTab(QWidget):
         and Batch would falsely see itself as the reason it's busy. Call sites that need
         the combined "busy for any reason" answer OR this with self._gpu_busy_check()
         themselves (see _captioning_blocked())."""
-        return (self._runner.is_running()
+        return (self._runner.is_running() or self._names.is_running()
                 or self._joycaption.is_running() or self._tagger.is_running())
 
     def _captioning_blocked(self) -> bool:
@@ -1476,6 +1486,11 @@ class DatasetTab(QWidget):
         self._auto_mode = False
         self._process_btn.setEnabled(True)
         self._phase_label.setText("Idle")
+        if self._names_path:
+            self._names_done("" if ok else "Stopped." if self._caption_stopped else
+                             "That didn't work, so the old description is still there. The log "
+                             "on the Dataset tab says why.")
+            return
         if ok:
             # Final .txt files are built — the 'processed' autosave restore point.
             self.caption_stage_done.emit("processed")
@@ -1670,6 +1685,8 @@ class DatasetTab(QWidget):
         dlg.recombine_requested.connect(
             lambda path, d=dlg: d.set_caption_text(self._recombine_one(path)))
         self._editor = dlg
+        if boxes:
+            dlg.names_requested.connect(self._names_again)
         running = self._runner.is_running()
         if running:
             dlg.set_running(True)
@@ -1682,6 +1699,96 @@ class DatasetTab(QWidget):
         else:
             dlg.exec()      # Who's who waits for this, and reads the names again after
             self._editor = None
+
+    # ---- Rerun names, for the picture open in the window ----
+    def _names_again(self, path: str):
+        if self._names_path:                 # the button says Stop while it works
+            self._stop_captioning()
+            return
+        pane = self._editor.boxes()
+        style = "describe" in self._build_process_chain()
+        problem = (self._busy_message() if self._captioning_blocked() else
+                   "Set the sd-scripts path in Setup first." if not self._sdscripts_path else
+                   "The caption style is tags only, so there is no description to put names in."
+                   if not style else layout_model_problem(read_describe_defaults()[0]))
+        if problem:
+            pane.set_looking(False, problem)
+            return
+        job = whos_who.names_job(self._folder_path, path)
+        if job["boxes"] and not any(job["solos"].values()):
+            pane.set_looking(False, "There is no solo picture of these people to compare with. "
+                                    "Pick their names from the lists, then press Rerun names.")
+            return
+        if not job["boxes"]:                 # everyone is known: only the words are wrong
+            if self._may_rewrite(path):
+                self._describe_named(path)
+            return
+        self._names_path = path
+        self._process_btn.setEnabled(False)
+        self._begin_runner_ui()
+        self._phase_label.setText("Names…")
+        pane.set_looking(True, "Looking at who is who…")
+        model, cache, _label = read_describe_defaults()
+        self._names.start_names(self._sdscripts_path, job, model, cache or "")
+
+    def _may_rewrite(self, path: str, first: str = "") -> bool:
+        """Ask before names are kept, or a caption typed by hand is replaced."""
+        by_hand = named_captions.edited_by_hand(path)
+        if not first and not by_hand:
+            return True
+        ask = QMessageBox(QMessageBox.Question, "Rerun names", first + (
+            "You changed this picture's caption by hand. It will be replaced.\n\n"
+            if by_hand else "") + "Go on and write the description again?",
+            QMessageBox.Yes | QMessageBox.No, self._editor)
+        ask.setTextFormat(Qt.PlainText)
+        return ask.exec() == QMessageBox.Yes
+
+    def _on_names_looked(self, ok: bool):
+        path, found = self._names_path, self._names.found
+        self._end_runner_ui()
+        self._process_btn.setEnabled(True)
+        self._phase_label.setText("Idle")
+        if not ok or found is None or self._editor is None:
+            self._names_done("Stopped." if self._caption_stopped else
+                             "The look at the names failed. The log on the Dataset tab says why.")
+            return
+        self._editor.show_image(path)
+        pane = self._editor.boxes()
+        left = [n for n in whos_who.names_job(self._folder_path, path)["solos"]
+                if n not in found.values()]
+        sure = "\n".join(f"{i + 1}  {found[i]}" for i in sorted(found))
+        if left:
+            if found:
+                pane.apply_names(found)
+            self._names_done((f"Found {', '.join(found[i] for i in sorted(found))}. " if found
+                              else "") + f"Still can't tell which one is {' or '.join(left)}. "
+                             "Pick them from the lists, then press Rerun names.")
+        elif self._may_rewrite(path, f"The numbers are the boxes on the picture:\n\n{sure}\n\n"):
+            pane.apply_names(found)
+            self._describe_named(path)
+        else:
+            self._names_done("Nothing was changed.")
+
+    def _describe_named(self, path: str):
+        """Make this one picture's boxes again if its names changed, then its description."""
+        self._names_path = path
+        job = self._build_caption_job(cp.KEEP)
+        chain = ["layout"] + [s for s in job.chain if s in ("describe", "combine")]
+        self._auto_mode = False
+        self._editor.boxes().set_looking(True, "Writing the description again with the names…")
+        if not self._start_runner_or_warn(replace(job, chain=chain, only=[path])):
+            self._names_done("It couldn't start. The log on the Dataset tab says why.")
+
+    def _names_done(self, note: str):
+        path, self._names_path = self._names_path, ""
+        if self._editor is None:
+            return
+        if not note:
+            wrong = dict(named_captions.to_check(self._folder_path)).get(Path(path).name)
+            note = (f"The new description still needs a look: {wrong}." if wrong else
+                    "Done. The description was written again with the names. See Caption.")
+        shown = self._editor.image_name() == Path(path).name
+        self._editor.boxes().set_looking(False, note if shown else f"{Path(path).name}: {note}")
 
     def _on_editor_closed(self, _result):
         self._editor.deleteLater()

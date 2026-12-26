@@ -39,7 +39,7 @@ A true **one-click pipeline** — **Auto-Tag → Describe → Combine → Train*
 | **🧩 Combine** | Merges both into clean, training-ready captions. |
 | **🔥 Train** | Kicks off training with that model's tuned settings already set. |
 | **🎭 Name Cast** | Name the people in your set once; trigger words stay consistent across the whole dataset. |
-| **📍 Who's who (MOSS)** | Name each person in a few photos and the rest are matched by face. MOSS then trains on *who is where* in every picture. Uses InsightFace's `buffalo_l` files, the ones Forge's face tools download. |
+| **📍 Who's who (MOSS)** | Name each person in a few photos and the rest are matched by face. Someone whose face can't be read (a drawing, a turned head) is matched by looks against their solo pictures, and strangers can be marked Unknown man or Unknown woman. **Check the boxes** shows every picture with its boxes and names drawn on it. MOSS then trains on *who is where* in every picture. Uses InsightFace's `buffalo_l` files, the ones Forge's face tools download. |
 | **📦 Batch** | Queue multiple LoRAs and walk away — unattended, survives a restart. |
 | **🧰 Low-VRAM mode** | Reaches smaller cards (down to ~8 GB) at the same quality, just slower. |
 

@@ -12,11 +12,10 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame, QGridLayou
 
 from core import named_captions, whos_who as ww
 from core.face_match import FaceFinder, FaceModelError
+from ui.box_view import BoxCheckDialog, name_choices
 
 THUMB = 132
 COLUMNS = 5
-_SOMEONE_ELSE = "Someone else"
-_CHOOSE = "Who is this?"
 _HOW = {ww.YOU: "you named", ww.FROM_FILE: "from the file name", ww.MATCHED: "matched",
         ww.UNSURE: "needs you", ww.STRANGE: "someone else"}
 
@@ -107,10 +106,8 @@ class _Tile(QFrame):
     def show_answer(self, names: list, name, how: str):
         """`name` None = nobody said yet."""
         self._combo.clear()
-        self._combo.addItem(_CHOOSE, None)
-        for n in names:
-            self._combo.addItem(n, n)
-        self._combo.addItem(_SOMEONE_ELSE, ww.NOBODY)
+        for shown, stored in name_choices(names):
+            self._combo.addItem(shown, stored)
         self._combo.setCurrentIndex(max(0, self._combo.findData(name)) if name is not None else 0)
         self._note.setText(_HOW[how] + ("" if self.kind == "faces" else ", no face seen"))
 
@@ -133,7 +130,8 @@ class WhosWhoDialog(QDialog):
         self._switch.setChecked(boxes_on)
         self._switch.toggled.connect(self.boxes_toggled)
         about = QLabel("Name each person in a few photos and the rest are matched by face. "
-                       "Anyone left unnamed is described from the picture, never guessed. "
+                       "Someone listed in the file name with no face to go by is matched by "
+                       "their looks. Anyone else is described from the picture, never guessed. "
                        "People the boxes find without a face show up here afterwards. Name one "
                        "and that picture's boxes and description are redone next time.")
         about.setObjectName("af_marker")
@@ -172,6 +170,13 @@ class WhosWhoDialog(QDialog):
         done.clicked.connect(self.accept)
         foot = QHBoxLayout()
         foot.addWidget(add)
+        self._check = QPushButton("Check the boxes…")
+        self._check.setToolTip("See each picture with its boxes drawn on it, and put wrong "
+                               "names right")
+        self._check.setAutoDefault(False)
+        self._check.setEnabled(False)
+        self._check.clicked.connect(self._check_boxes)
+        foot.addWidget(self._check)
         foot.addStretch()
         foot.addWidget(done)
 
@@ -189,15 +194,30 @@ class WhosWhoDialog(QDialog):
         add.setAutoDefault(False)
         done.setAutoDefault(False)
 
-        self._scan = _Scan(folder, pack, self)
+        self._pack = pack
+        self._start_scan()
+
+    # ---- the scan ----
+    def _start_scan(self):
+        self._scan = _Scan(self._folder, self._pack, self)
         self._scan.progress.connect(self._on_progress)
         self._scan.thumbs.connect(self._on_thumbs)
         self._scan.failed.connect(self._on_failed)
         self._scan.finished.connect(self._on_scanned)
         self._ready = False
+        self._check.setEnabled(False)
+        self._bar.setVisible(True)
         self._scan.start()
 
-    # ---- the scan ----
+    def _check_boxes(self):
+        """The other screen can name people too, so this one reads everything again after."""
+        BoxCheckDialog(self._folder, self).exec()
+        for tile in self._tiles:
+            tile.setParent(None)
+            tile.deleteLater()
+        self._tiles, self._waiting = [], set()
+        self._start_scan()
+
     def _on_progress(self, done: int, total: int):
         self._bar.setRange(0, total)
         self._bar.setValue(done)
@@ -222,6 +242,8 @@ class WhosWhoDialog(QDialog):
         self._bar.setVisible(False)
         if self._ready:
             self.refresh()
+            self._check.setEnabled(any(ww.who_or_draft(self._folder, pid)
+                                       for pid in self._data["pictures"]))
 
     # ---- people ----
     def _show_people(self):

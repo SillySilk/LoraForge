@@ -38,7 +38,7 @@ def _about(p: dict) -> str:
     looks = p["looks"]
     if p["label"]:
         looks = re.sub(rf"\b{re.escape(p['label'])}\b", "this person", looks)
-    who = p["name"] or "someone unnamed"
+    who = p["name"] or (p["label"] if p.get("unknown") else "someone unnamed")
     return f"- {who}: {'. '.join(x for x in (where, looks) if x)}"
 
 
@@ -52,7 +52,11 @@ def prompt(base: str, who: list, wrong: str = "") -> str:
         text += (f"Refer to {'this person' if len(names) == 1 else 'these people'} by name: "
                  f"{', '.join(names)}. Mention every one of them, and use the positions to "
                  "tell who is who. ")
-    if any(not p["name"] for p in who):
+    unknown = [p["label"] for p in who if p.get("unknown")]
+    if unknown:
+        text += (f"Nobody knows who {', '.join(unknown)} is: call them that, as in \"an "
+                 f"{whos_who.UNKNOWN_MAN}\", and describe them by their appearance. ")
+    if any(not p["name"] and not p.get("unknown") for p in who):
         text += ("Describe anyone unnamed by their appearance, and never give them a name, "
                  "a number or a label. ")
     text += ("Use no other names. Where these notes differ from the image, trust the image. "
@@ -134,6 +138,14 @@ def note_captions(folder, images) -> None:
     for image, pid in ours:
         data[pid]["txt"] = _hash(image)
     if ours:
+        _save(folder, data)
+
+
+def forget(folder, pid: str) -> None:
+    """Have a picture's description written again on the next run."""
+    data = load(folder)
+    if pid in data:
+        data[pid]["people"] = ""
         _save(folder, data)
 
 

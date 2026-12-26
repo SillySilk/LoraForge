@@ -4,6 +4,7 @@ Stdlib only (urllib + shutil). Forge must be started with `--api`. The QThread w
 drives test-render lives in core/forge_worker.py; these are the pure pieces.
 """
 import base64
+import hashlib
 import json
 import shutil
 import urllib.error
@@ -95,6 +96,19 @@ def _http_detail(e) -> str:
         return str(e)
 
 
+MAX_SCENE_NAME = 120  # the MOSS Layout extension refuses a longer name
+
+
+def scene_file_name(stem: str) -> str:
+    """A picture's name as the extension will accept it: no trailing dot, 120 characters at
+    most. A shortened name ends in a short code, so two long names can't share one scene."""
+    name = stem.strip().rstrip(". ")
+    if len(name) <= MAX_SCENE_NAME:
+        return name
+    code = hashlib.sha1(stem.encode("utf-8")).hexdigest()[:8]
+    return f"{name[:MAX_SCENE_NAME - 9].rstrip('. ')}_{code}"
+
+
 def send_layout(api_url: str, draft: dict, scene_name: str, image_data_url: str = "",
                 keep_lora: bool = False, keep_characters: bool = False) -> str:
     """Put a MOSS Layout draft into the MOSS Layout tab of a running Forge.
@@ -109,7 +123,7 @@ def send_layout(api_url: str, draft: dict, scene_name: str, image_data_url: str 
         if keep_lora or keep_characters:
             _get(api_url, "/moss_layout/inbox/options")
         saved = _post(api_url, "/moss_layout/scenes/save",
-                      {"path": f"LoRA Forge/{scene_name}",
+                      {"path": f"LoRA Forge/{scene_file_name(scene_name)}",
                        "content": json.dumps(draft, indent=2, ensure_ascii=False),
                        "overwrite": True}, timeout=30.0)
         _post(api_url, "/moss_layout/inbox",

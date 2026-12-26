@@ -80,6 +80,29 @@ def test_send_layout_posts_save_then_inbox(monkeypatch):
                            "keep_lora": False, "keep_characters": False}
 
 
+def test_scene_name_keeps_names_the_extension_accepts():
+    assert forge_api.scene_file_name("wall_080(1)") == "wall_080(1)"
+    assert forge_api.scene_file_name("x" * 120) == "x" * 120
+
+
+def test_scene_name_shortens_long_names_and_keeps_them_apart():
+    a, b = (forge_api.scene_file_name("DALL·E " + "long words " * 14 + end) for end in ("one", "two"))
+    assert len(a) <= 120 and len(b) <= 120
+    assert a != b and a.startswith("DALL·E long words")
+
+
+def test_scene_name_drops_a_trailing_dot():
+    assert forge_api.scene_file_name("the end...") == "the end"
+
+
+def test_send_layout_shortens_a_long_picture_name(monkeypatch):
+    saved = []
+    monkeypatch.setattr(forge_api, "_post", lambda api_url, path, body, timeout=300.0: (
+        saved.append(body) or {"path": "LoRA Forge/x.json"}))
+    assert forge_api.send_layout("http://f", _LAYOUT, "p" * 155) == ""
+    assert len(saved[0]["path"]) <= len("LoRA Forge/") + 120
+
+
 def test_send_layout_keep_options_are_checked_first_then_sent(monkeypatch):
     calls = []
     monkeypatch.setattr(forge_api, "_get", lambda api_url, path, **k: calls.append((path, None)))

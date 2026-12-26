@@ -155,15 +155,37 @@ def names_told(folder, image, data=None) -> list:
     return data.get(whos_who.picture_id(image), {}).get("names", []) if data else []
 
 
-def outdated(folder) -> list:
-    """Pictures whose people changed since their description was written."""
-    data = load(folder) if folder else {}
-    if not data:
+def _nameless(image, subject: str) -> bool:
+    """A description written before anyone was boxed, that leaves out somebody who now is.
+    One whose caption no longer holds it was edited by hand, and is left alone."""
+    from core.characters import name_kind
+    if name_kind(Path(image).name, subject) != "Character":
+        return False                     # its description is never told who is there
+    names = names_of(who_for(image))
+    if not names:
+        return False
+    try:
+        said, txt = (" ".join(Path(image).with_suffix(ext).read_text(encoding="utf-8").split())
+                     for ext in (".nl", ".txt"))
+    except OSError:
+        return False
+    return bool(said) and said in txt and any(p.startswith("it never names")
+                                              for p in problems(said, [{"name": n} for n in names]))
+
+
+def outdated(folder, subject: str = "character") -> list:
+    """Pictures whose people changed since their description was written, or were only boxed
+    and named after it."""
+    if not folder or not (Path(folder) / whos_who.LAYOUTS).is_dir():
         return []
+    data = load(folder)
     marks, out = whos_who.marks(folder), []
     for image in whos_who.pictures(folder):
         entry = data.get(whos_who.picture_id(image))
-        if entry and entry["people"] != marks[image] and entry.get("txt") in (None, _hash(image)):
+        if entry is None:
+            if _nameless(image, subject):
+                out.append(image)
+        elif entry["people"] != marks[image] and entry.get("txt") in (None, _hash(image)):
             out.append(image)
     return out
 

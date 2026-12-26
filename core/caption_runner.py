@@ -121,7 +121,8 @@ def plan_stages(job: CaptionJob, state) -> list:
         chain = [s for s in job.chain if s != "layout"]
         rest = plan_stages(replace(job, chain=chain), state)
         if job.policy == cp.KEEP:
-            rest = _with_outdated(rest, chain, named_captions.outdated(job.dataset_folder))
+            rest = _with_outdated(rest, chain, named_captions.outdated(
+                job.dataset_folder, job.subject_type))
         waiting = whos_who.layout_jobs(job.dataset_folder, redo=job.policy == cp.OVERWRITE)
         return ([("layout", [j["image"] for j in waiting])] if waiting else []) + rest
     images = cp.images_for(state, job.policy)
@@ -270,7 +271,8 @@ class CaptionRunner(QObject):
             named = {}
             if "layout" in job.chain:
                 named["use_boxes"] = True
-                redo = [i for i in named_captions.outdated(job.dataset_folder) if i in images]
+                redo = [i for i in named_captions.outdated(job.dataset_folder, job.subject_type)
+                        if i in images]
                 if redo:
                     named["redo_file"] = self._write_only_file(redo)
             self._joy.start(sdscripts_path=job.sdscripts_path,
@@ -361,6 +363,11 @@ class CaptionRunner(QObject):
         if stage == "layout" and ok:
             ok = self._settle_boxes()
             images = [i for i in images if Path(i).is_file()]
+            if ok and self._job.policy == cp.KEEP:
+                # People boxed just now may be missing from a description made earlier.
+                chain = [s for s in self._job.chain if s != "layout"]
+                self._stages = _with_outdated(self._stages, chain, named_captions.outdated(
+                    self._job.dataset_folder, self._job.subject_type))
         if not ok:
             self._running = False
             self.log_line.emit(f"[Caption] {stage} failed — stopping. Completed steps are kept.")

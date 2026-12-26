@@ -33,6 +33,7 @@ from core import forge_api
 from core.caption_rules import parse_rules
 from core.caption_runner import CaptionJob, CaptionRunner, chain_for_style
 from core.describe_models import read_describe_defaults
+from ui.box_view import draft_marks, draw_marks
 from ui.cast_picker import CastPickerDialog
 from core.moss_layout import UNPLACED, reference_data_url, validate_draft
 from core.moss_layout_process import (MossLayoutProcess, layout_model_problem,
@@ -130,16 +131,23 @@ class DropZone(QLabel):
         self.setFocusPolicy(Qt.ClickFocus)   # click it, then Ctrl+V pastes
         self.setText("Drop an image here,\nclick and paste (Ctrl+V),\nor use Browse…")
         self._pm = QPixmap()
+        self._marks = []
 
     def show_image(self, path: str):
-        self._pm = QPixmap(path)
+        self._pm, self._marks = QPixmap(path), []
         self._rescale()
+
+    def show_boxes(self, marks: list):
+        """Draw a layout's boxes on the picture (ui.box_view.draft_marks)."""
+        if marks != self._marks:
+            self._marks = marks
+            self._rescale()
 
     def _rescale(self):
         if self._pm.isNull():
             return
-        self.setPixmap(self._pm.scaled(self.size() * 0.96, Qt.KeepAspectRatio,
-                                       Qt.SmoothTransformation))
+        view = self._pm.scaled(self.size() * 0.96, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        self.setPixmap(draw_marks(view, self._marks) if self._marks else view)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -378,6 +386,7 @@ class CaptionTab(QWidget):
         self._result = QPlainTextEdit()
         self._result.setPlaceholderText("The caption appears here. You can edit it.")
         self._result.textChanged.connect(self._refresh_buttons)
+        self._result.textChanged.connect(self._draw_boxes)
         right.addWidget(self._result, 1)
 
         out_row = QHBoxLayout()
@@ -439,6 +448,11 @@ class CaptionTab(QWidget):
         self._save_btn.setText(f"Save image + {ext}…" if self._pasted
                                else f"Save {ext} next to image")
         self._refresh_buttons()
+
+    def _draw_boxes(self):
+        """The picture shows the boxes of the layout in the text field, edits included."""
+        draft = check_layout_text(self._result.toPlainText())[0] if self._is_layout() else None
+        self._drop.show_boxes(draft_marks(draft) if draft else [])
 
     def _switch(self, label: str, key: str, tip: str) -> QCheckBox:
         """A remembered on/off switch, off until first ticked."""

@@ -33,6 +33,9 @@ def test_picker_starts_unknown(tmp_path, monkeypatch):
     row = dlg._rows[0]
     row.setCurrentIndex(row.findText("(MM) Mandy McKay"))
     assert dlg.picks() == {1: MANDY}
+    for row in dlg._rows:
+        row.setCurrentIndex(row.findText("Unknown man"))
+    assert [p["name"] for p in dlg.picks().values()] == ["unknown man", "another unknown man"]
 
 
 def test_picker_forge_down(tmp_path, monkeypatch):

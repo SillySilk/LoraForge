@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
 
 from core import forge_api
 from core.moss_layout import canvas_size
+from core.whos_who import UNKNOWNS, number_unknowns
 from utils.styles import INK, PEACH
 
 UNKNOWN = "Unknown"
@@ -106,6 +107,8 @@ class CastPickerDialog(QDialog):
         for combo in self._rows:
             combo.clear()
             combo.addItem(UNKNOWN, None)
+            for kind in UNKNOWNS:
+                combo.addItem(kind.capitalize(), {"unknown": kind})
             for c in chars:
                 combo.addItem(f"({c['abbr']}) {c['name']}", c)
 
@@ -113,6 +116,11 @@ class CastPickerDialog(QDialog):
         return self._file.currentText() if self._file.isEnabled() else ""
 
     def picks(self) -> dict:
-        """{n: {"abbr", "name", "description"}} for the characters picked; Unknown left out."""
-        return {f["n"]: combo.currentData() for f, combo in zip(self._found, self._rows)
-                if combo.currentData()}
+        """{n: {"abbr", "name", "description"}} for the characters picked; Unknown left out.
+        An unknown man or woman goes by just that, and is described from the picture."""
+        chosen = {f["n"]: combo.currentData() for f, combo in zip(self._found, self._rows)
+                  if combo.currentData()}
+        unknown = [n for n, p in chosen.items() if p.get("unknown")]
+        for n, name in zip(unknown, number_unknowns([chosen[n]["unknown"] for n in unknown])):
+            chosen[n] = {"abbr": "", "name": name, "description": "", "unknown": True}
+        return chosen

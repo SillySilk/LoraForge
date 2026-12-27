@@ -74,6 +74,13 @@ def _no_blocking_message_boxes(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _keep_out_of_the_real_sets(monkeypatch, tmp_path):
+    """A finished run deletes its set's caption backups: never the maintainer's own."""
+    from core import sets
+    monkeypatch.setattr(sets, "_project_root", lambda: tmp_path / "lf_project")
+
+
+@pytest.fixture(autouse=True)
 def _keep_out_of_the_real_logs(request, monkeypatch, tmp_path_factory):
     """The app keeps only the last two training runs' logs, and tests that start a
     trainer count as runs: one pass of the suite rotated the maintainer's real

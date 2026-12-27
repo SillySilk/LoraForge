@@ -220,3 +220,65 @@ def test_find_set_for_folder_ignores_bookkeeping(tmp_path: Path):
     ds.mkdir()
     sets.mark_run_active(_rd("Live", folder=str(ds)), root)
     assert sets.find_set_for_folder(str(ds), root) is None
+
+
+def test_drop_caption_backups_keeps_settings_and_dataset(tmp_path: Path):
+    root = str(tmp_path)
+    ds = _dataset(tmp_path)
+    for name in ("Eve", "Other"):
+        sets.save_set(name, _rd(name, folder=str(ds)), root)
+        sets.snapshot_captions(str(ds), name, "captioned", root)
+    sets.snapshot_captions(str(ds), "Eve", "processed", root)
+    assert "8 caption" in sets.drop_caption_backups("Eve", root)
+    assert not (sets.sets_dir(root) / "Eve").exists()
+    assert sets.load_set("Eve", root) is not None
+    assert (ds / "a.txt").is_file() and (ds / "a.png").is_file()
+    assert sets.list_caption_snapshots("Other", root) == {"captioned": 4}
+    assert sets.drop_caption_backups("Eve", root) == ""
+    assert sets.drop_caption_backups("", root) == ""
+
+
+def test_drop_caption_backups_leaves_anything_else_in_the_folder(tmp_path: Path):
+    root = str(tmp_path)
+    sets.snapshot_captions(str(_dataset(tmp_path)), "Eve", "captioned", root)
+    note = sets.sets_dir(root) / "Eve" / "note.txt"
+    note.write_text("mine", encoding="utf-8")
+    sets.drop_caption_backups("Eve", root)
+    assert note.is_file() and sets.list_caption_snapshots("Eve", root) == {}
+
+
+def _run_that_ends(tmp_path, monkeypatch, ok):
+    from test_train_tab_onetrainer import _krea_tab
+    t, s = _krea_tab(tmp_path, monkeypatch)
+    ds = tmp_path / "backed_up"
+    ds.mkdir()
+    (ds / "a.txt").write_text("x", encoding="utf-8")
+    name = t._lora_name_edit.text().strip()
+    sets.snapshot_captions(str(ds), name, "processed")
+    t._start_training(confirm=False)
+    t._lora_name_edit.setText("Something Else")      # the run keeps the name it began with
+    sets.snapshot_captions(str(ds), "Something Else", "processed")
+    t._end_ot(ok)
+    return sets.list_caption_snapshots(name), sets.list_caption_snapshots("Something Else")
+
+
+def test_a_finished_run_deletes_its_own_backups_only(tmp_path, monkeypatch):
+    assert _run_that_ends(tmp_path, monkeypatch, True) == ({}, {"processed": 1})
+
+
+def test_a_failed_or_stopped_run_keeps_its_backups(tmp_path, monkeypatch):
+    assert _run_that_ends(tmp_path, monkeypatch, False) == ({"processed": 1}, {"processed": 1})
+
+
+def test_a_batch_run_deletes_backups_only_on_success(tmp_path, monkeypatch):
+    from core.batch import BatchRunner
+    ds = _dataset(tmp_path)
+    for ok, left in ((False, {"processed": 4}), (True, {})):
+        runner = BatchRunner()
+        monkeypatch.setattr(runner, "_maybe_deliver", lambda *a: None)
+        monkeypatch.setattr(runner, "_advance", lambda: None)
+        monkeypatch.setattr(runner, "_advance_or_stop", lambda: None)
+        sets.snapshot_captions(str(ds), "Eve", "processed")
+        runner._runs, runner._idx, runner._running = [_rd("Eve", folder=str(ds))], 0, True
+        runner._on_run_finished(ok)
+        assert sets.list_caption_snapshots("Eve") == left

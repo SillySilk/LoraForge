@@ -644,6 +644,10 @@ class BatchRunner(QObject):
                 self.log_line.emit(f"[Batch] '{run.lora_name}': {note}")
                 run.shipped_epoch = int(getattr(self._trainer, "last_shipped_epoch", 0) or 0)
             self._maybe_deliver(run, shipped)
+            from core import sets
+            gone = sets.drop_caption_backups(run.lora_name)
+            if gone:
+                self.log_line.emit(f"[Batch] {gone}")
         self.run_finished.emit(self._idx, success)
         if not success:
             self._advance_or_stop()

@@ -137,6 +137,7 @@ def delete_set(name: str, root=None) -> None:
 # Autosave writes two restore points per run under sets/<name>/:
 #   captions-captioned/  — raw caption passes done (tag/describe/refine)
 #   captions-processed/  — combine done, final .txt built
+# Both go once the LoRA has trained (drop_caption_backups).
 CAPTION_EXTS = (".txt", ".tags", ".nl")
 SNAPSHOT_STAGES = ("captioned", "processed")
 
@@ -189,6 +190,26 @@ def restore_captions(dataset_folder: str, name: str, stage: str, root=None) -> i
             shutil.copy2(p, dst / p.name)
             n += 1
     return n
+
+
+def drop_caption_backups(name: str, root=None) -> str:
+    """Delete a set's caption snapshots once its LoRA has trained. The set's settings and
+    the dataset's own captions stay. Never raises: returns a line for the log, "" when
+    there was nothing to delete."""
+    if not (name or "").strip():
+        return ""
+    count = sum(list_caption_snapshots(name, root).values())
+    try:
+        for stage in SNAPSHOT_STAGES:
+            d = _snapshot_dir(name, stage, root)
+            if d.is_dir():
+                shutil.rmtree(d)
+        home = sets_dir(root) / _safe(name)
+        if home.is_dir() and not any(home.iterdir()):
+            home.rmdir()
+    except OSError as e:
+        return f"Could not delete the caption backups of '{name}': {e}"
+    return f"Deleted {count} caption backup file(s) of '{name}'." if count else ""
 
 
 def autosave_project(name: str, rd: RunDefinition, dataset_folder: str, stage: str,

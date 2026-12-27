@@ -10,7 +10,7 @@ def build_args(script: str, image_folder: str, ext: str = ".nl", overwrite: bool
                prompt: str = "", model_id: str = "", cache_dir: str = "",
                name: str = "", subject: str = "", gguf_model: str = "",
                gguf_mmproj: str = "", llama_server: str = "",
-               use_boxes: bool = False, redo_file: str = "") -> list:
+               use_boxes: bool = False, redo_file: str = "", only_redo: bool = False) -> list:
     args = [script, image_folder, f"--ext={ext}"]
     if overwrite:
         args.append("--overwrite")
@@ -34,6 +34,8 @@ def build_args(script: str, image_folder: str, ext: str = ".nl", overwrite: bool
         args.append("--use_boxes")
     if redo_file:
         args.append(f"--redo_file={redo_file}")
+    if only_redo:
+        args.append("--only_redo")
     # A local GGUF runs through llama.cpp instead of transformers. The flags go even
     # when a file is unset, so the script names the gap instead of handing the
     # "gguf:local" placeholder to Hugging Face as if it were a repo.
@@ -86,6 +88,7 @@ class JoyCaptionProcess(QObject):
         subject: str = "",
         use_boxes: bool = False,
         redo_file: str = "",
+        only_redo: bool = False,
     ):
         if self._process is not None and self._process.state() != QProcess.NotRunning:
             return
@@ -99,7 +102,7 @@ class JoyCaptionProcess(QObject):
         extra = resolve_run_inputs(prompt, model_id)
         args = build_args(script, image_folder, ext, overwrite, extra["prompt"], model_id,
                           cache_dir, name, subject, extra["gguf_model"], extra["gguf_mmproj"],
-                          extra["llama_server"], use_boxes, redo_file)
+                          extra["llama_server"], use_boxes, redo_file, only_redo)
 
         self._process = QProcess(self)
         apply_no_window(self._process)  # no console window pop-up on Windows

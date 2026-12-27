@@ -50,7 +50,7 @@ def question(count: int) -> str:
             f"{numbers}, or NONE if none of them is.")
 
 
-def _choice(ask, refs, crops):
+def _choice(ask, refs, crops, question=question):
     """The index of the crop that shows the person in `refs`, or None."""
     said = re.search(r"\bNONE\b|\d+", ask(sheet(refs, crops), question(len(crops)), 20).upper())
     n = int(said.group()) if said and said.group() != "NONE" else 0
@@ -103,4 +103,82 @@ def match(image, boxes: dict, people: dict, ask, log=print) -> dict:
         else:
             log(f"[Layout] {' and '.join(names)} both look like the same box, so neither "
                 f"was named.")
+    return out
+
+
+# ---- "Rerun names": one picture, and nothing else to think about ------------
+#
+# match() asks one question about each person. This asks one for each of their solo pictures,
+# then turns it round and asks of each box which of the known people it is. No answer counts
+# alone: the votes settle everyone together, and only a clear winner is named.
+
+CLEAR = 2              # votes by which a person's box must beat every other way
+
+
+def who_question(count: int) -> str:
+    numbers = ", ".join(str(n) for n in range(1, count + 1))
+    return ("The top row shows one person or character. The bottom row shows numbered people "
+            "or characters whose names are known. Clothes, pose and lighting change between "
+            "pictures, so compare sex, age, build, face, hair colour and hair style. Which "
+            f"number is the one in the top row? Reply with only the number: {numbers}, or "
+            "NONE if none of them is.")
+
+
+def _ways(names: list, numbers: list):
+    """Every way to give each name a box of its own, or none."""
+    if not names:
+        yield {}
+        return
+    for rest in _ways(names[1:], numbers):
+        yield rest
+        for n in numbers:
+            if n not in rest.values():
+                yield {names[0]: n, **rest}
+
+
+def settle(votes: dict, sure: dict) -> dict:
+    """{name: box} for the people the votes settle. `votes` and `sure` are {(name, box):
+    count}; `sure` holds only the answers to "which box is this person?", since the question
+    asked the other way round puts a name on strangers too."""
+    names, numbers = sorted({n for n, _ in votes}), sorted({b for _, b in votes})
+    scored = [(sum(votes.get(pair, 0) for pair in way.items()), way)
+              for way in _ways(names, numbers)]
+    top, best = max(scored, key=lambda s: s[0])
+    return {n: b for n, b in best.items() if sure.get((n, b), 0) >= CLEAR
+            and top - max(s for s, way in scored if way.get(n) != b) >= CLEAR}
+
+
+def look_hard(image, boxes: dict, people: dict, ask, log=print) -> dict:
+    """match(), taking its time over one picture. {name: box number}."""
+    if not boxes or len(boxes) > MAX_CHOICES or len(people) > MAX_CHOICES:
+        log("[Names] too many people in this picture to compare them.")
+        return {}
+    numbers = list(boxes)
+    crops = [image.crop((int(b[0]), int(b[1]), max(int(b[0]) + 1, round(b[2])),
+                         max(int(b[1]) + 1, round(b[3])))) for b in boxes.values()]
+    refs, votes, sure = {}, {}, {}
+    for name, paths in people.items():
+        refs[name] = _open(paths)
+        if not refs[name]:
+            log(f"[Names] no solo picture of {name} to compare with.")
+            del refs[name]
+            continue
+        for ref in refs[name]:
+            for order in (numbers, numbers[::-1]):
+                got = _choice(ask, [ref], [crops[numbers.index(n)] for n in order])
+                if got is not None:
+                    pair = (name, order[got])
+                    votes[pair] = votes.get(pair, 0) + 1
+                    sure[pair] = sure.get(pair, 0) + 1
+    if len(refs) > 1:
+        names = list(refs)
+        for number, crop in zip(numbers, crops):
+            for order in (names, names[::-1]):
+                got = _choice(ask, [crop], [refs[n][0] for n in order], who_question)
+                if got is not None:
+                    pair = (order[got], number)
+                    votes[pair] = votes.get(pair, 0) + 1
+    out = settle(votes, sure) if votes else {}
+    for name in refs:
+        log(f"[Names] {name}: " + ("found." if name in out else "still can't tell."))
     return out

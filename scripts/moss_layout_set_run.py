@@ -112,8 +112,12 @@ def draft_for(job: dict, ask):
     seen = []          # the people boxed by the last try that couldn't tell who is who
 
     def by_looks(boxes, names):
-        from core.looks_match import match
-        return match(image, boxes, {n: job.get("solos", {}).get(n, []) for n in names}, ask, _say)
+        from core.looks_match import look_hard, match
+        people = {n: job.get("solos", {}).get(n, []) for n in names}
+        got = match(image, boxes, people, ask, _say)
+        if len(boxes) < 2 or not any(people[n] for n in names if n not in got):
+            return got
+        return look_hard(image, boxes, people, ask, _say)     # slower, so only when it's needed
 
     def attempt(wrong, allow, think=True):
         """(draft, who, what went wrong, whether it was only a doubt)"""

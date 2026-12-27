@@ -154,3 +154,56 @@ def test_names_inside_a_sentence_survive_combining():
     assert go(said) == "Jack, Janet, " + said
     assert go("Jack, a tall man, waves.") == "Jack, Janet, a tall man, waves."
     assert go("Jack, Janet, and Bob wave.") == "Jack, Janet, Jack, Janet, and Bob wave."
+
+
+def test_a_description_from_before_the_boxes_is_redone_with_the_names(folder):
+    jack, mine = (Path(p) for p in ww.pictures(folder))
+    for img in (jack, mine):
+        img.with_suffix(".nl").write_text("A man waves at\na woman.", encoding="utf-8")
+    combine_all(folder)
+    mine.with_suffix(".txt").write_text("written by hand", encoding="utf-8")
+    assert [Path(p).name for p in nc.outdated(folder)] == [jack.name]
+    plan = dict(plan_stages(_job(folder), cp.scan(folder)))
+    assert plan == {"describe": [str(jack)], "combine": [str(jack)]}
+    _describe(folder)
+    combine_all(folder)
+    assert nc.outdated(folder) == []
+
+
+def test_a_style_sets_descriptions_are_not_redone_for_names(tmp_path):
+    f = _set(tmp_path, "shot one.png")
+    img = Path(ww.pictures(f)[0])
+    out = ww.layout_path(f, ww.picture_id(str(img)))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({"people": "x", "draft": {}, "who": WHO}))
+    for ext in (".nl", ".txt"):
+        img.with_suffix(ext).write_text("A man waves.", encoding="utf-8")
+    assert nc.outdated(f, "style") == [] and len(nc.outdated(f, "character")) == 1
+
+
+def test_people_boxed_in_this_run_have_their_old_description_redone(folder, monkeypatch):
+    """The run is planned before its boxes exist, so it has to look again after them."""
+    from PySide6.QtWidgets import QApplication
+    from core.caption_runner import CaptionRunner
+    _app = QApplication.instance() or QApplication([])
+    jack = ww.pictures(folder)[0]
+    made = {p: p.read_text() for p in (Path(folder) / ww.LAYOUTS).glob("*.json")}
+    for img in map(Path, ww.pictures(folder)):
+        img.with_suffix(".tags").write_text("1boy", encoding="utf-8")
+        img.with_suffix(".nl").write_text("A man waves at a woman.", encoding="utf-8")
+    combine_all(folder)
+    for p in made:
+        p.unlink()
+    runner, told = CaptionRunner(), []
+    monkeypatch.setattr("core.caption_runner.vram_warning", lambda: "")
+    monkeypatch.setattr("core.caption_runner.layout_model_problem", lambda _m: "")
+    monkeypatch.setattr(runner._boxes, "start_set", lambda *_a: None)
+    monkeypatch.setattr(runner._joy, "start", lambda **kw: told.append(
+        Path(kw["redo_file"]).read_text(encoding="utf-8").splitlines()))
+    assert runner.start(_job(folder)) and [s for s, _ in runner._stages] == ["layout"]
+    for p, text in made.items():
+        p.write_text(text)
+    runner._step_done("layout", True)
+    assert [s for s, _ in runner._stages] == ["describe", "combine"]
+    assert len(told[0]) == 2 and jack in told[0]
+    runner.stop()

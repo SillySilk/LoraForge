@@ -141,11 +141,19 @@ def _boxed(folder):
     return ww.picture_id(job["image"])
 
 
+def _window(folder, only=True):
+    from core.characters import DatasetCharacters
+    from core.dataset_manager import scan_folder
+    from ui.image_editor import ImageEditorDialog
+    w = ImageEditorDialog(scan_folder(folder), 0, DatasetCharacters(), folder=folder,
+                          resolution=1024, only_unchecked=only)
+    return w, w._boxes
+
+
 def test_the_box_screen_swaps_names_and_remembers_what_was_checked(folder):
-    from ui.box_view import BoxCheckDialog
     pid = _boxed(folder)
-    d = BoxCheckDialog(folder)
-    d._things.setChecked(True)
+    w, d = _window(folder)
+    assert len(w._items) == 1 and d._pid == pid
     assert [m[1] for m in d._picture._marks] == ['"EXIT"', "1  Jack", "2  Janet"]
     combo = d._combos[0]
     combo.setCurrentIndex(combo.findData("Janet"))
@@ -153,28 +161,28 @@ def test_the_box_screen_swaps_names_and_remembers_what_was_checked(folder):
     assert [c.currentData() for c in d._combos] == ["Janet", None]     # a name is in one place
     d._combos[1].setCurrentIndex(d._combos[1].findData("Jack"))
     d._combos[1].activated.emit(0)
-    assert "next captioning run" in d._note.text()
+    assert "next captioning run" in d._state.text() and not d._edit.isEnabled()
     spots = {p["name"]: p["spot"][0] for p in _job(folder)["people"]}
     assert spots == {"Janet": 0.0, "Jack": 320.0}
     d._confirm()
-    assert ww.is_checked(folder, pid) and not d._shown and not d._right.isEnabled()
-    d._only.setChecked(False)
-    assert len(d._shown) == 1
-    d.close()
+    assert ww.is_checked(folder, pid) and not w._items and not w._stack.isEnabled()
+    w._only.setChecked(False)
+    assert len(w._items) == 3 and w._stack.isEnabled()
+    w.close()
 
 
 def test_right_boxes_can_be_confirmed_or_made_again(folder):
-    from ui.box_view import BoxCheckDialog
     pid = _boxed(folder)
     waiting = lambda: any(ww.picture_id(j["image"]) == pid for j in ww.layout_jobs(folder))
-    d = BoxCheckDialog(folder)
+    w, d = _window(folder)
     d._confirm()
     assert ww.is_checked(folder, pid) and not waiting()       # approved boxes stay
-    d._only.setChecked(False)
+    w._only.setChecked(False)
+    w.show_image(next(i["image_path"] for i in w._items if ww.picture_id(i["image_path"]) == pid))
     d._redo()
     assert not ww.is_checked(folder, pid)
-    assert waiting() and "next captioning run" in d._note.text()
-    d.close()
+    assert waiting() and "next captioning run" in d._state.text()
+    w.close()
 
 
 def test_the_caption_tab_draws_the_layout_on_the_picture(tmp_path, monkeypatch):

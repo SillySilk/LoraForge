@@ -109,8 +109,32 @@ def scene_file_name(stem: str) -> str:
     return f"{name[:MAX_SCENE_NAME - 9].rstrip('. ')}_{code}"
 
 
+def scene_path(stem: str, set_name: str = "") -> str:
+    """Where a picture's layout is saved in the extension. A set has its own folder, since
+    two sets can hold pictures of one name."""
+    return "/".join(["LoRA Forge", *([scene_file_name(set_name)] if set_name else []),
+                     scene_file_name(stem)])
+
+
+def read_layout(api_url: str, path: str):
+    """(the layout saved at a scene_path, "") or (None, a message for the user)."""
+    import urllib.parse
+    try:
+        data = _get(api_url, "/moss_layout/scenes/file?path=" + urllib.parse.quote(path))
+        return json.loads(data["content"]), ""
+    except urllib.error.HTTPError as e:
+        if e.code == 404 and "exist" in _http_detail(e):
+            return None, "This picture hasn't been sent to MOSS Layout yet, so there is nothing to bring back."
+        return None, _cast_error(api_url, e)
+    except (urllib.error.URLError, OSError):
+        return None, f"Forge isn't reachable at {api_url}. Start Forge, then try again."
+    except (ValueError, KeyError, TypeError):
+        return None, "The layout saved in Forge can't be read."
+
+
 def send_layout(api_url: str, draft: dict, scene_name: str, image_data_url: str = "",
-                keep_lora: bool = False, keep_characters: bool = False) -> str:
+                keep_lora: bool = False, keep_characters: bool = False,
+                set_name: str = "") -> str:
     """Put a MOSS Layout draft into the MOSS Layout tab of a running Forge.
 
     Saves it under JSONscenes/LoRA Forge/ through the extension's scene route, then
@@ -123,7 +147,7 @@ def send_layout(api_url: str, draft: dict, scene_name: str, image_data_url: str 
         if keep_lora or keep_characters:
             _get(api_url, "/moss_layout/inbox/options")
         saved = _post(api_url, "/moss_layout/scenes/save",
-                      {"path": f"LoRA Forge/{scene_file_name(scene_name)}",
+                      {"path": scene_path(scene_name, set_name),
                        "content": json.dumps(draft, indent=2, ensure_ascii=False),
                        "overwrite": True}, timeout=30.0)
         _post(api_url, "/moss_layout/inbox",

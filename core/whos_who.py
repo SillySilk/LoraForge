@@ -77,6 +77,11 @@ def names_in_file(path) -> dict:
     return {"people": people, "others": len(parsed["subjects"]) - len(people)}
 
 
+def unknown_names() -> list:
+    """Everything number_unknowns can call somebody, the longest first."""
+    return [more + kind for more in ("one more ", *reversed(_MORE)) for kind in UNKNOWNS]
+
+
 def number_unknowns(kinds: list) -> list:
     """What each unknown goes by, so two in one picture never share a name:
     "unknown man", "another unknown man", ... "" stays ""."""
@@ -154,7 +159,7 @@ def add_unseen(folder: str, data: dict) -> None:
             if p["name"] or p["face"] or not p["box"]:
                 continue
             box = [round(v * s / 1000, 1) for v, s in zip(p["box"], (w, h, w, h))]
-            if all(_overlap(box, u["box"]) < SAME_BOX for u in kept):
+            if all(box_overlap(box, u["box"]) < SAME_BOX for u in kept):
                 kept.append({"box": box, "name": None})
         pic["unseen"] = kept
 
@@ -381,7 +386,7 @@ def _share(inner, outer) -> float:
     return w * h / area if area > 0 else 0.0
 
 
-def _overlap(a, b) -> float:
+def box_overlap(a, b) -> float:
     """The shared part of two boxes over all they cover together, 0 to 1."""
     area = lambda r: (r[2] - r[0]) * (r[3] - r[1])
     both = _share(a, b) * area(a)
@@ -440,7 +445,7 @@ def place(found: list, people: list, size, canvas, strangers=(), others: int = 0
                 cx, cy = (face[0] + face[2]) / 2, (face[1] + face[3]) / 2
                 pairs.append((abs((cx - box[0]) / w - 0.5) + (cy - box[1]) / h, i, f["n"]))
         for i, p in enumerate(people):
-            alike = _overlap(scaled(p["spot"]), box) if p.get("spot") else 0
+            alike = box_overlap(scaled(p["spot"]), box) if p.get("spot") else 0
             if alike >= SAME_BOX:
                 spots.append((-alike, i, f["n"]))
     owner = {}
@@ -472,7 +477,7 @@ def called(found: list, placed: Placed, spots: list, size, canvas) -> Placed:
     for s in spots:
         b = s["box"]
         box = [b[0] * sx, b[1] * sy, b[2] * sx, b[3] * sy]
-        near = sorted((-_overlap(box, f["bbox"]), f["n"]) for f in found
+        near = sorted((-box_overlap(box, f["bbox"]), f["n"]) for f in found
                       if f.get("bbox") and f["n"] not in owner.values())
         if near and -near[0][0] >= SAME_BOX:
             owner[len(faces)] = near[0][1]
@@ -495,7 +500,7 @@ def open_boxes(found: list, placed: Placed, ruled_out, size, canvas) -> dict:
         box = [x1 * fx, y1 * fy, x2 * fx, y2 * fy]
         faces = [r["box"] for r in ruled_out if r["face"]]
         bodies = [r["box"] for r in ruled_out if not r["face"]]
-        if any(_holds(box, r) for r in faces) or any(_overlap(box, r) >= SAME_BOX for r in bodies):
+        if any(_holds(box, r) for r in faces) or any(box_overlap(box, r) >= SAME_BOX for r in bodies):
             continue
         out[f["n"]] = box
     return out
@@ -623,7 +628,7 @@ def read_layout(folder: str, pid: str):
     return d if isinstance(d, dict) and isinstance(d.get("draft"), dict) else None
 
 
-def _raw_layout(folder: str, pid: str) -> dict:
+def raw_layout(folder: str, pid: str) -> dict:
     try:
         d = json.loads(layout_path(folder, pid).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -634,36 +639,36 @@ def _raw_layout(folder: str, pid: str) -> dict:
 def who_found(folder: str, pid: str) -> list:
     """The people boxed in a picture, also when its layout was given up on because nobody
     could tell who was who: the user can."""
-    return _raw_layout(folder, pid).get("who") or []
+    return raw_layout(folder, pid).get("who") or []
 
 
 def who_or_draft(folder: str, pid: str) -> bool:
     """Is there anything to look at for this picture?"""
-    d = _raw_layout(folder, pid)
+    d = raw_layout(folder, pid)
     return bool(d.get("who") or d.get("draft"))
 
 
 def is_checked(folder: str, pid: str) -> bool:
-    return bool(_raw_layout(folder, pid).get("checked"))
+    return bool(raw_layout(folder, pid).get("checked"))
 
 
 def set_checked(folder: str, pid: str, yes: bool) -> None:
     """Remember that the user looked at a picture's boxes. New boxes start unchecked."""
-    d = _raw_layout(folder, pid)
+    d = raw_layout(folder, pid)
     if d:
         d["checked"] = yes
-        _write_layout(folder, pid, d)
+        write_layout(folder, pid, d)
 
 
 def redo_boxes(folder: str, pid: str) -> None:
     """Have the next run make a picture's boxes again."""
-    d = _raw_layout(folder, pid)
+    d = raw_layout(folder, pid)
     if d:
-        d.update(people="", checked=False)
-        _write_layout(folder, pid, d)
+        d.update(people="", checked=False, edited=False)
+        write_layout(folder, pid, d)
 
 
-def _write_layout(folder: str, pid: str, d: dict) -> None:
+def write_layout(folder: str, pid: str, d: dict) -> None:
     out = layout_path(folder, pid)
     part = out.with_suffix(".part")
     part.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -680,7 +685,7 @@ def name_box(data: dict, pid: str, box: list, name) -> None:
         for f in pic["faces"] + pic.get("unseen", []):
             if f["name"] == name:
                 f["name"] = None
-    pic["unseen"] = [u for u in pic.get("unseen", ()) if _overlap(u["box"], mine) < SAME_BOX]
+    pic["unseen"] = [u for u in pic.get("unseen", ()) if box_overlap(u["box"], mine) < SAME_BOX]
     face = _face_in(pic, mine)
     if face:
         face["name"] = name
@@ -708,29 +713,52 @@ def box_answers(data: dict, pid: str, who: list) -> list:
             mine = [v * s / 1000 for v, s in zip(p["box"], (w, h, w, h))]
             face = _face_in(pic, mine)
             name = face["name"] if face else next(
-                (u["name"] for u in pic.get("unseen", ()) if _overlap(u["box"], mine) >= SAME_BOX),
+                (u["name"] for u in pic.get("unseen", ()) if box_overlap(u["box"], mine) >= SAME_BOX),
                 None)
         said.append(name)
     return [s if s is not None else p["name"] if p["name"] and p["name"] not in said else None
             for s, p in zip(said, who)]
 
 
+def box_state(folder: str, data: dict, answers: dict, pid: str) -> str:
+    """How a picture's box caption stands: "none", "asked" (boxed, but nobody could tell who
+    is who), "old" (the next run makes it again), "edited" (the user's own), "renamed" (the
+    user's own, but Who's who has changed since) or "ok"."""
+    raw = raw_layout(folder, pid)
+    if not isinstance(raw.get("draft"), dict):
+        return "asked" if raw.get("who") else "none"
+    mark = picture_mark(people_in(data, pid, answers), strangers_in(data, pid, answers))
+    if raw.get("edited"):
+        return "edited" if raw.get("made_for") == mark else "renamed"
+    return "ok" if raw.get("people") == mark and "who" in raw else "old"
+
+
 def marks(folder: str) -> dict:
-    """{picture: fingerprint of the people known to be in it now}."""
+    """{picture: fingerprint of the people known to be in it now}. Boxes the user edited say
+    for themselves who is there."""
     data = load(folder)
     answers = resolve(data)
-    return {i: picture_mark(people_in(data, picture_id(i), answers),
-                            strangers_in(data, picture_id(i), answers)) for i in pictures(folder)}
+    own = {}
+    for i in pictures(folder):
+        raw = raw_layout(folder, picture_id(i))
+        if raw.get("edited"):
+            own[i] = raw["people"]
+    return {i: own[i] if i in own else picture_mark(
+        people_in(data, picture_id(i), answers),
+        strangers_in(data, picture_id(i), answers)) for i in pictures(folder)}
 
 
-def layout_jobs(folder: str, redo: bool = False) -> list:
+def layout_jobs(folder: str, redo: bool = False, only=None) -> list:
     """What the box step still has to do: pictures with no layout, one made before
-    its people were (re)named, or one that doesn't say who is where. `redo` = every picture."""
+    its people were (re)named, or one that doesn't say who is where. `redo` = every picture.
+    Boxes the user edited are never on the list. `only` = just these pictures."""
     data = load(folder)
     answers = resolve(data)
     jobs, solos = [], None
     for image in pictures(folder):
         pid = picture_id(image)
+        if raw_layout(folder, pid).get("edited") or (only is not None and image not in only):
+            continue
         people = people_in(data, pid, answers)
         strangers = strangers_in(data, pid, answers)
         mark = picture_mark(people, strangers)
@@ -750,6 +778,63 @@ def layout_jobs(folder: str, redo: bool = False) -> list:
                          "others": (data["pictures"].get(pid, {}).get("file") or {})
                          .get("others", 0)})
     return jobs
+
+
+def names_job(folder: str, image: str) -> dict:
+    """What "Rerun names" has to settle in one boxed picture: {"boxes": {index in its `who`:
+    box in pixels}, "solos": {name: [paths]}}. A name that came from a face or from the user
+    is settled; one that was only matched by looks is looked at again."""
+    data = load(folder)
+    return _names_job(folder, data, resolve(data), solo_pictures(folder, data), image)
+
+
+def names_jobs(folder: str) -> list:
+    """names_job for every picture of the set with something to settle."""
+    data = load(folder)
+    answers, solos = resolve(data), solo_pictures(folder, data)
+    jobs = (_names_job(folder, data, answers, solos, i) for i in pictures(folder))
+    return [j for j in jobs if j["boxes"] and any(j["solos"].values())]
+
+
+def _names_job(folder: str, data: dict, answers: dict, solos: dict, image: str) -> dict:
+    pid = picture_id(image)
+    raw, pic = raw_layout(folder, pid), data["pictures"].get(pid)
+    who = [p for p in raw.get("who") or [] if p["box"]]
+    if not pic or raw.get("edited"):
+        return {"boxes": {}, "solos": {}}
+    said = box_answers(data, pid, [{**p, "name": ""} for p in who])
+    held = [s if s is not None else p["name"] if p["name"] and not p.get("looks_match")
+            and p["name"] not in said else None for s, p in zip(said, who)]
+    w, h = pic["size"]
+    boxes = {i: [v * s / 1000 for v, s in zip(p["box"], (w, h, w, h))]
+             for i, p in enumerate(who) if held[i] is None}
+    left = [p["name"] for p in people_in(data, pid, answers) if p["name"] not in held]
+    return {"image": image, "boxes": boxes if left else {},
+            "solos": {n: [i for i in solos.get(n, ()) if i != image] for n in left}}
+
+
+def names_found(folder: str, found: dict) -> dict:
+    """{picture: {box index: name}} of what "Check the names" found, less what the set
+    already says."""
+    data, out = load(folder), {}
+    for image, names in found.items():
+        pid = picture_id(image)
+        now = box_answers(data, pid, [p for p in who_found(folder, pid) if p["box"]])
+        new = {i: n for i, n in names.items() if now[i] != n}
+        if new:
+            out[image] = new
+    return out
+
+
+def keep_names(folder: str, found: dict) -> None:
+    """Take names_found's names as the user's own."""
+    data = load(folder)
+    for image, names in found.items():
+        pid = picture_id(image)
+        who = [p for p in who_found(folder, pid) if p["box"]]
+        for i, name in names.items():
+            name_box(data, pid, who[i]["box"], name)
+    save(folder, data)
 
 
 def summary(data: dict, answers: dict = None) -> dict:

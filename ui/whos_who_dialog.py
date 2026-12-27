@@ -8,14 +8,13 @@ from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QLineEdit, QProgressBar, QPushButton, QScrollArea,
-                               QVBoxLayout, QWidget)
+                               QSplitter, QVBoxLayout, QWidget)
 
 from core import named_captions, whos_who as ww
 from core.face_match import FaceFinder, FaceModelError
 from ui.box_view import name_choices
 
 THUMB = 132
-COLUMNS = 5
 _HOW = {ww.YOU: "you named", ww.FROM_FILE: "from the file name", ww.MATCHED: "matched",
         ww.UNSURE: "needs you", ww.STRANGE: "someone else"}
 
@@ -123,10 +122,12 @@ class WhosWhoDialog(QDialog):
     def __init__(self, folder: str, pack: str, boxes_on: bool, trigger: str = "", parent=None):
         super().__init__(parent)
         self.setWindowTitle("Who's who")
-        self.resize(960, 760)
+        self.setWindowFlag(Qt.WindowMaximizeButtonHint, True)
+        self.resize(960, 700)            # the size it goes back to when it isn't full screen
+        self.setWindowState(Qt.WindowMaximized)
         self._folder, self._trigger = folder, trigger.strip()
         self._data = ww.load(folder)
-        self._tiles, self._waiting = [], set()
+        self._tiles, self._waiting, self._columns = [], set(), 0
 
         self._switch = QCheckBox("Box captions: teach MOSS who is where in each picture")
         self._switch.setChecked(boxes_on)
@@ -139,8 +140,18 @@ class WhosWhoDialog(QDialog):
         about.setObjectName("af_marker")
         about.setWordWrap(True)
 
-        self._people = QVBoxLayout()
+        # Both halves scroll: a big cast must never push the buttons off the screen.
+        cast = QWidget()
+        self._people = QVBoxLayout(cast)
+        self._people.setContentsMargins(0, 0, 8, 0)
         self._people.setSpacing(6)
+        self._people.setAlignment(Qt.AlignTop)
+        self._cast = QScrollArea()
+        self._cast.setWidgetResizable(True)
+        self._cast.setFrameShape(QFrame.NoFrame)
+        self._cast.setWidget(cast)
+        self._cast.verticalScrollBar().rangeChanged.connect(self._show_added)
+        self._added = False
         add = QPushButton("Add a person")
         add.clicked.connect(self._add_person)
         self._warning = QLabel()
@@ -162,10 +173,26 @@ class WhosWhoDialog(QDialog):
         self._grid = QGridLayout(host)
         self._grid.setAlignment(Qt.AlignTop | Qt.AlignLeft)
         self._grid.setSpacing(10)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setWidget(host)
+        self._scroll = QScrollArea()
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.NoFrame)
+        self._scroll.setWidget(host)
+        photos = QWidget()
+        right = QVBoxLayout(photos)
+        right.setContentsMargins(8, 0, 0, 0)
+        right.setSpacing(10)
+        right.addLayout(line)
+        right.addWidget(self._bar)
+        right.addWidget(self._scroll, 1)
+        self._halves = QSplitter(Qt.Horizontal)
+        self._halves.addWidget(self._cast)
+        self._halves.addWidget(photos)
+        self._halves.setChildrenCollapsible(False)
+        self._cast.setMinimumWidth(460)
+        self._halves.setSizes([600, 900])
+        self._halves.setStretchFactor(0, 2)
+        self._halves.setStretchFactor(1, 3)
+        self._halves.splitterMoved.connect(lambda *_a: self._fit())
 
         done = QPushButton("Done")
         done.setObjectName("btn_start")
@@ -195,11 +222,8 @@ class WhosWhoDialog(QDialog):
         col.setSpacing(10)
         col.addWidget(self._switch)
         col.addWidget(about)
-        col.addLayout(self._people)
         col.addWidget(self._warning)
-        col.addLayout(line)
-        col.addWidget(self._bar)
-        col.addWidget(scroll, 1)
+        col.addWidget(self._halves, 1)
         col.addLayout(foot)
         add.setAutoDefault(False)
         done.setAutoDefault(False)
@@ -367,7 +391,30 @@ class WhosWhoDialog(QDialog):
         self._warning.setVisible(bool(self._warning.text()))
         self._lay_out()
 
+    def _across(self) -> int:
+        """How many photos fit side by side."""
+        return max(1, (self._scroll.viewport().width() - 12) // (THUMB + 32 + 10))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._fit()
+
+    def _fit(self):
+        if self._across() != self._columns:
+            self._lay_out()
+
+    def _show_added(self, _low, high):
+        """A person just added sits at the end of the list."""
+        if self._added:
+            self._added = False
+            self._cast.verticalScrollBar().setValue(high)
+
     def _lay_out(self):
+        self._columns = self._across()
         while self._grid.count():
             self._grid.takeAt(0)
         shown = 0
@@ -375,7 +422,7 @@ class WhosWhoDialog(QDialog):
             show = not self._only.isChecked() or t in self._waiting
             t.setVisible(False)
             if show:
-                self._grid.addWidget(t, shown // COLUMNS, shown % COLUMNS)
+                self._grid.addWidget(t, shown // self._columns, shown % self._columns)
                 t.setVisible(True)
                 shown += 1
 

@@ -188,7 +188,11 @@ def test_a_whole_set_check_asks_before_it_keeps_anything(folder, monkeypatch, wo
     before = (Path(folder) / ww.FILE).read_bytes()
     x = _Tab(folder, monkeypatch, {0: "Janet", 1: "Jack"})
     _choose(x, monkeypatch, words)
+    ticks = []
+    x.tab.caption_tick.connect(lambda *a: ticks.append(a))
     x.tab.check_names()
+    x.tab._on_names_log(f"[Names] (1/1) {PAIR}: 2 of 2 found")
+    assert ticks == [("Names", 0, 1), ("Names", 1, 1)]
     assert [Path(j["image"]).name for j in x.looked] == [PAIR]       # solo pictures are skipped
     assert f"{PAIR}: Janet, Jack" in x.asked[0]
     kept = words != "Don't keep"

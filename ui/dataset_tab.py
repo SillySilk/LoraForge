@@ -1748,6 +1748,7 @@ class DatasetTab(QWidget):
         self._begin_runner_ui()
         self._phase_label.setText("Names…")
         model, cache, _label = read_describe_defaults()
+        self.caption_tick.emit("Names", 0, len(jobs))    # Home counts from the start
         self._names.start_names(self._sdscripts_path, jobs, model, cache or "")
 
     def _on_names_log(self, line: str):

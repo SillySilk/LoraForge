@@ -408,7 +408,14 @@ class HomeTab(QWidget):
         self._whos_who_btn.clicked.connect(self.whos_who_requested.emit)
         self._whos_who_btn.setVisible(False)
         cl.addSpacing(6)
-        cl.addWidget(self._whos_who_btn, 0, Qt.AlignLeft)
+        who_row = QHBoxLayout()
+        who_row.setSpacing(8)
+        who_row.addWidget(self._whos_who_btn)
+        who_row.addWidget(self._stage_chip("names", "Names"))
+        who_row.addStretch()
+        self._stage_chips["names"].setMinimumWidth(110)
+        self._stage_chips["names"].setVisible(False)     # only while names are being checked
+        cl.addLayout(who_row)
         cl.addStretch()
         # primary action; the mass of options lives in the Options modal. Stop rides
         # alongside, like Train's, and lights up only while captioning is live.
@@ -519,7 +526,26 @@ class HomeTab(QWidget):
     # parse_progress phases → stage chip. Refine reworks the natural-language draft,
     # so its ticks show on DESCRIBE.
     _PHASE_TO_STAGE = {"Tag": "tag", "Describe": "describe", "Refine": "describe",
-                       "Boxes": "layout"}
+                       "Boxes": "layout", "Names": "names"}
+
+    def _stage_chip(self, key: str, name: str) -> QFrame:
+        """A small box with a step's name and its live count."""
+        chip = QFrame()
+        chip.setObjectName("af_stage_chip")
+        cv = QVBoxLayout(chip)
+        cv.setContentsMargins(8, 7, 8, 7)
+        cv.setSpacing(2)
+        nm = QLabel(name)
+        nm.setObjectName("af_chip_name")
+        nm.setAlignment(Qt.AlignCenter)
+        cv.addWidget(nm)
+        count = QLabel("—")
+        count.setObjectName("af_chip_count")
+        count.setAlignment(Qt.AlignCenter)
+        cv.addWidget(count)
+        self._stage_chips[key] = chip
+        self._stage_count_labels[key] = count
+        return chip
 
     def _stage_chip_row(self) -> QHBoxLayout:
         row = QHBoxLayout()
@@ -527,22 +553,7 @@ class HomeTab(QWidget):
         self._stage_chips = {}
         self._stage_count_labels = {}
         for i, (key, name) in enumerate(self._STAGE_DEFS):
-            chip = QFrame()
-            chip.setObjectName("af_stage_chip")
-            cv = QVBoxLayout(chip)
-            cv.setContentsMargins(8, 7, 8, 7)
-            cv.setSpacing(2)
-            nm = QLabel(name)
-            nm.setObjectName("af_chip_name")
-            nm.setAlignment(Qt.AlignCenter)
-            cv.addWidget(nm)
-            count = QLabel("—")
-            count.setObjectName("af_chip_count")
-            count.setAlignment(Qt.AlignCenter)
-            cv.addWidget(count)
-            self._stage_chips[key] = chip
-            self._stage_count_labels[key] = count
-            row.addWidget(chip, 1)
+            row.addWidget(self._stage_chip(key, name), 1)
             if i < len(self._STAGE_DEFS) - 1:
                 arr = QLabel("→")
                 arr.setObjectName("label_field")
@@ -611,6 +622,8 @@ class HomeTab(QWidget):
         if key is None:
             return
         self._stage_count_labels[key].setText(self._stage_count_text(done, total))
+        if key == "names":
+            self._stage_chips[key].setVisible(True)
         self._set_live_stage(key)
 
     def apply_stage_started(self, key: str):
@@ -1118,6 +1131,8 @@ class HomeTab(QWidget):
         """Mirror the caption run state onto the Caption pillar's Run/Stop pair."""
         self._run_caption_btn.setEnabled(not active)
         self._stop_caption_btn.setEnabled(bool(active))
+        if not active:
+            self._stage_chips["names"].setVisible(False)
 
     def note_saved_set_loaded(self, name: str):
         """MainWindow restored a saved set for the folder just picked — the browse

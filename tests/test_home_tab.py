@@ -143,3 +143,17 @@ def test_character_steps_disabled_for_auto_step_models():
     assert t._character_steps.toolTip() == "MOSS sets each character's steps automatically"
     t.set_model("anima")
     assert t._character_steps.isEnabled() and t._character_steps.toolTip() == ""
+
+
+def test_checking_names_counts_on_home_while_it_runs():
+    t = HomeTab()
+    chip = t._stage_chips["names"]
+    assert chip.isHidden()
+    t.set_captioning_active(True)
+    assert chip.isHidden()                       # an ordinary captioning run has no names step
+    t.apply_caption_tick("Names", 0, 45)
+    assert not chip.isHidden() and chip.objectName() == "af_stage_chip_live"
+    t.apply_caption_tick("Names", 12, 45)
+    assert t._stage_count_labels["names"].text() == "12 / 45"
+    t.set_captioning_active(False)
+    assert chip.isHidden()

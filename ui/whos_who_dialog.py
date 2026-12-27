@@ -15,6 +15,7 @@ from core.face_match import FaceFinder, FaceModelError
 from ui.box_view import name_choices
 
 THUMB = 132
+NEEDS_ME, EVERYONE = "needs me", "everyone"
 _HOW = {ww.YOU: "you named", ww.FROM_FILE: "from the file name", ww.MATCHED: "matched",
         ww.UNSURE: "needs you", ww.STRANGE: "someone else"}
 
@@ -85,6 +86,7 @@ class _Tile(QFrame):
     def __init__(self, pid: str, spot: tuple, path: str, image: QImage):
         super().__init__()
         self.pid, (self.kind, self.index) = pid, spot
+        self.name, self.how = None, ww.UNSURE     # as last shown
         self.setObjectName("af_card")
         col = QVBoxLayout(self)
         col.setContentsMargins(8, 8, 8, 8)
@@ -104,6 +106,7 @@ class _Tile(QFrame):
 
     def show_answer(self, names: list, name, how: str):
         """`name` None = nobody said yet."""
+        self.name, self.how = name, how
         self._combo.clear()
         for shown, stored in name_choices(names):
             self._combo.addItem(shown, stored)
@@ -133,6 +136,7 @@ class WhosWhoDialog(QDialog):
         self._switch.setChecked(boxes_on)
         self._switch.toggled.connect(self.boxes_toggled)
         about = QLabel("Name each person in a few photos and the rest are matched by face. "
+                       "Then pick each name under Show to check their matches in one go. "
                        "Someone listed in the file name with no face to go by is matched by "
                        "their looks. Anyone else is described from the picture, never guessed. "
                        "People the boxes find without a face show up here afterwards. Name one "
@@ -162,12 +166,28 @@ class WhosWhoDialog(QDialog):
         self._status.setTextFormat(Qt.PlainText)
         self._bar = QProgressBar()
         self._bar.setTextVisible(False)
-        self._only = QCheckBox("Only show what needs me")
-        self._only.setChecked(True)
-        self._only.toggled.connect(self._lay_out)
+        self._show = _Combo()
+        self._show.setMinimumWidth(260)
+        self._show.setToolTip("Pick a person to see everyone matched to them side by side")
+        self._show.activated.connect(lambda _i: self._lay_out())
+        self._accept = QPushButton()
+        self._accept.setAutoDefault(False)
+        self._accept.clicked.connect(self._accept_all)
+        self._undo = QPushButton("Undo")
+        self._undo.setToolTip("Take back the last time you accepted everyone at once")
+        self._undo.setAutoDefault(False)
+        self._undo.clicked.connect(self._undo_all)
+        self._accepted = []              # the tiles of the last "All of these are…"
         line = QHBoxLayout()
         line.addWidget(self._status, 1)
-        line.addWidget(self._only)
+        line.addWidget(QLabel("Show"))
+        line.addWidget(self._show)
+        agree = QHBoxLayout()
+        agree.addWidget(self._accept)
+        agree.addWidget(self._undo)
+        agree.addStretch()
+        self._accept.hide()
+        self._undo.hide()
 
         host = QWidget()
         self._grid = QGridLayout(host)
@@ -182,6 +202,7 @@ class WhosWhoDialog(QDialog):
         right.setContentsMargins(8, 0, 0, 0)
         right.setSpacing(10)
         right.addLayout(line)
+        right.addLayout(agree)
         right.addWidget(self._bar)
         right.addWidget(self._scroll, 1)
         self._halves = QSplitter(Qt.Horizontal)
@@ -228,6 +249,7 @@ class WhosWhoDialog(QDialog):
         add.setAutoDefault(False)
         done.setAutoDefault(False)
 
+        self._fill_show()
         self._pack = pack
         self._start_scan()
 
@@ -253,7 +275,7 @@ class WhosWhoDialog(QDialog):
         for tile in self._tiles:
             tile.setParent(None)
             tile.deleteLater()
-        self._tiles, self._waiting = [], set()
+        self._tiles, self._waiting, self._accepted = [], set(), []
         self._start_scan()
 
     def _on_progress(self, done: int, total: int):
@@ -347,11 +369,61 @@ class WhosWhoDialog(QDialog):
 
     # ---- faces ----
     def _on_answer(self, tile: _Tile):
+        if tile in self._accepted:
+            self._accepted.remove(tile)      # a newer answer: Undo leaves it alone
+        self._put(tile, tile.answer())
+        self.refresh()
+
+    def _put(self, tile: _Tile, name):
         pic = self._data["pictures"][tile.pid]
         if tile.kind == "whole":
-            pic["whole"] = tile.answer()
+            pic["whole"] = name
         else:
-            pic[tile.kind][tile.index]["name"] = tile.answer()
+            pic[tile.kind][tile.index]["name"] = name
+
+    # ---- one person at a time ----
+    def _to_accept(self, name) -> list:
+        """What the app matched to a person by itself and the user hasn't confirmed."""
+        return [t for t in self._tiles if name and t.name == name
+                and t.how in (ww.MATCHED, ww.FROM_FILE)]
+
+    def _fill_show(self):
+        """Who can be shown, each with how many matches are left to look at."""
+        now = self._show.currentData()
+        self._show.clear()
+        self._show.addItem("What needs me", NEEDS_ME)
+        self._show.addItem("Everyone", EVERYONE)
+        for name in ww.person_names(self._data):
+            left = len(self._to_accept(name))
+            self._show.addItem(f"{name} ({left} to check)" if left else name, (name,))
+        self._show.setCurrentIndex(max(0, next(
+            (i for i in range(self._show.count()) if self._show.itemData(i) == now), 0)))
+
+    def _person(self):
+        """The one person being shown, or None."""
+        now = self._show.currentData()
+        return now[0] if isinstance(now, (tuple, list)) else None
+
+    def _shown(self) -> list:
+        """The tiles to show; for one person, those still to check come first."""
+        if self._show.currentData() == EVERYONE:
+            return list(self._tiles)
+        name = self._person()
+        if name is None:
+            return [t for t in self._tiles if t in self._waiting]
+        return sorted((t for t in self._tiles if t.name == name), key=lambda t: t.how == ww.YOU)
+
+    def _accept_all(self):
+        name = self._person()
+        self._accepted = self._to_accept(name)
+        for t in self._accepted:
+            self._put(t, name)
+        self.refresh()
+
+    def _undo_all(self):
+        for t in self._accepted:
+            self._put(t, None)
+        self._accepted = []
         self.refresh()
 
     def refresh(self):
@@ -376,6 +448,7 @@ class WhosWhoDialog(QDialog):
             if how == ww.UNSURE:
                 self._waiting.add(t)
             t.show_answer(names, name, how)
+        self._fill_show()
         n = ww.summary(self._data, answers)
         self._status.setText(f"{n['named']} named across {n['pictures']} pictures. "
                              + (f"{len(self._waiting)} need you." if self._waiting
@@ -417,14 +490,17 @@ class WhosWhoDialog(QDialog):
         self._columns = self._across()
         while self._grid.count():
             self._grid.takeAt(0)
-        shown = 0
         for t in self._tiles:
-            show = not self._only.isChecked() or t in self._waiting
             t.setVisible(False)
-            if show:
-                self._grid.addWidget(t, shown // self._columns, shown % self._columns)
-                t.setVisible(True)
-                shown += 1
+        for n, t in enumerate(self._shown()):
+            self._grid.addWidget(t, n // self._columns, n % self._columns)
+            t.setVisible(True)
+        name = self._person()
+        left = len(self._to_accept(name))
+        self._accept.setText(f"All {left} are {name}" if left > 1 else f"Yes, this is {name}")
+        self._accept.setToolTip("Put any wrong one right first, with the list under its picture")
+        self._accept.setVisible(left > 0)
+        self._undo.setVisible(bool(self._accepted))
 
     def done(self, result):
         self._scan.requestInterruption()

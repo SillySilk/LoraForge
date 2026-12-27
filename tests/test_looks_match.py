@@ -66,6 +66,8 @@ def test_two_people_without_faces_are_placed_by_looks(monkeypatch, folder):
 
 
 class _Quiet:
+    at_once = 1
+
     ask = close = staticmethod(lambda *_a: "")
 
 

@@ -71,6 +71,7 @@ class ImageEditorDialog(QDialog):
         self._index = max(0, min(index, len(self._items) - 1)) if self._items else 0
         self._chars = characters
         self._cast_checks = []         # list[(token, QCheckBox)]
+        self._approved = []            # pictures passed with "Looks right", the last one last
 
         self._save_timer = QTimer(self)
         self._save_timer.setSingleShot(True)
@@ -241,6 +242,14 @@ class ImageEditorDialog(QDialog):
         right.addLayout(oneoff_row)
 
         close_row = QHBoxLayout()
+        self._back = QPushButton("‹ Back to the last one I passed")
+        self._back.setToolTip("Pressed Looks right too soon? This returns to that picture and "
+                              "marks its boxes as not checked yet.")
+        self._back.setAutoDefault(False)
+        self._back.setEnabled(False)
+        self._back.setVisible(bool(self._folder))
+        self._back.clicked.connect(self._go_back)
+        close_row.addWidget(self._back)
         close_row.addStretch()
         close_btn = QPushButton("Done")
         close_btn.setObjectName("btn_primary")
@@ -303,7 +312,25 @@ class ImageEditorDialog(QDialog):
         pid = ww.picture_id(path)
         return ww.who_or_draft(self._folder, pid) and not ww.is_checked(self._folder, pid)
 
+    def _go_back(self):
+        """Undo the last "Looks right" and show that picture again."""
+        self._flush_caption()
+        self._flush_sidecars()
+        self._follow.setChecked(False)
+        last = self._approved.pop()
+        ww.set_checked(self._folder, ww.picture_id(last["image_path"]), False)
+        if last not in self._items:          # "Only boxes I haven't checked" had dropped it
+            self._items.insert(self._index, last)
+        self._index = self._items.index(last)
+        self._load_current()
+        self._back_ready()
+
+    def _back_ready(self):
+        self._back.setEnabled(bool(self._approved) and not self._running)
+
     def _on_confirmed(self):
+        self._approved.append(self._current())
+        self._back_ready()
         if self._only.isChecked():
             at = self._index
             self._items = [i for n, i in enumerate(self._items) if n != at]
@@ -322,6 +349,7 @@ class ImageEditorDialog(QDialog):
             edit.setReadOnly(on)
         self._recombine_btn.setEnabled(not on)
         self._follow.setVisible(on)
+        self._back_ready()
         if self._folder:
             self._boxes.set_running(on)
         if not on:
@@ -367,6 +395,8 @@ class ImageEditorDialog(QDialog):
         here = self._current()
         self._every = [i for i in self._every if Path(i["image_path"]).name != gone]
         self._items = [i for i in self._items if Path(i["image_path"]).name != gone]
+        self._approved = [i for i in self._approved if Path(i["image_path"]).name != gone]
+        self._back_ready()
         self._index = self._items.index(here) if here in self._items else \
             max(0, min(self._index, len(self._items) - 1))
         self._load_current()

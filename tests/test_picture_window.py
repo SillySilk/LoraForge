@@ -238,3 +238,25 @@ def test_the_gallery_opens_it_beside_a_run_and_in_front_otherwise(folder, monkey
     monkeypatch.setattr(ImageEditorDialog, "exec", lambda s: opened.append(s._only.isChecked()))
     t.check_boxes()                       # Who's who waits for it, so it is never left beside
     assert opened == [True] and t._editor is None
+
+
+def test_back_returns_to_a_picture_passed_too_soon(folder):
+    w, d = _open(folder)                     # only the unchecked ones: passing it empties the list
+    assert not w._back.isEnabled()
+    d._confirm()
+    assert not w._items and w._back.isEnabled()
+    w._back.click()
+    assert d._pid == _pid(folder) and w._stack.isEnabled() and not w._back.isEnabled()
+    assert not ww.is_checked(folder, _pid(folder)) and _jobs(folder).count(PAIR) == 0
+    w._only.setChecked(False)                # the same with every picture listed
+    w.show_image(str(Path(folder) / PAIR))
+    d._confirm()
+    w._back.click()
+    assert d._pid == _pid(folder) and len(w._items) == 3
+    d._confirm()
+    w.set_running(True)
+    assert not w._back.isEnabled()
+    w.set_running(False)
+    w.drop_picture(str(Path(folder) / PAIR))
+    assert not w._back.isEnabled()
+    w.close()

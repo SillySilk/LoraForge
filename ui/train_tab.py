@@ -279,6 +279,7 @@ class TrainTab(QWidget):
         # The engine the current/last run started on; its end follows this, not
         # whatever model is selected by then.
         self._run_engine = None
+        self._run_name = ""          # the live run's LoRA name; the field can change meanwhile
         self._ot_samples_dir = ""
         self._build_ui()
         self._connect_trainer()
@@ -1566,9 +1567,9 @@ class TrainTab(QWidget):
         if not snaps:
             QMessageBox.information(
                 self, "Restore Captions",
-                f"No caption snapshots exist for '{name}' yet.\n\n"
+                f"No caption snapshots exist for '{name}'.\n\n"
                 "They're saved automatically when captioning finishes and when the "
-                "final .txt files are built.")
+                "final .txt files are built, and deleted once the LoRA has trained.")
             return
         rd = sets.load_set(name)
         folder = (rd.dataset_folder if rd else "") or self._dataset_path
@@ -2941,6 +2942,7 @@ class TrainTab(QWidget):
 
     @Slot()
     def _on_training_started(self):
+        self._run_name = self._lora_name_edit.text().strip()
         self._start_btn.setEnabled(False)
         self._stop_btn.setEnabled(True)
         self._set_paused(False)
@@ -2990,6 +2992,9 @@ class TrainTab(QWidget):
             # Every model's LoRA goes to the LoRA folder set in Setup (on by default).
             if self._app_settings and self._app_settings.get("forge_auto_deliver"):
                 self._deliver_to_forge(silent=True)
+            gone = sets.drop_caption_backups(self._run_name)
+            if gone:
+                self._on_log_line(f"[LoRA Forge] {gone}")
         else:
             self._rp(kind="error", label="Stopped")
             # A run that stops this early usually never reached a training step, and

@@ -461,3 +461,15 @@ def test_the_whos_who_button_opens_the_window_with_the_face_files_found(tmp_path
     w._dataset_tab.get_folder_path = lambda: folder
     w._home_tab._whos_who_btn.click()
     assert opened == [(folder, str(pack)), "shown"]
+
+
+def test_a_big_cast_never_pushes_whos_whos_buttons_off_the_screen(tmp_path, monkeypatch):
+    from ui import whos_who_dialog as wd
+    f = _set(tmp_path, *[f"Person{i}_001_Character.png" for i in range(40)])
+    monkeypatch.setattr(wd.WhosWhoDialog, "_start_scan", lambda _s: None)
+    d = wd.WhosWhoDialog(f, "", True)
+    d._data["people"] = [{"name": f"Person{i}", "description": ""} for i in range(40)]
+    d._show_people()
+    assert d.windowState() & wd.Qt.WindowMaximized
+    assert d.minimumSizeHint().height() < 640
+    d.close()

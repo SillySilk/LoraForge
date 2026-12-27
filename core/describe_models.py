@@ -122,9 +122,12 @@ def has_word_table(model_path: str) -> bool:
         return _WORD_TABLE.encode() in f.read(_GGUF_HEADER_BYTES)
 
 
-def gguf_server_command(server: str, model: str, mmproj: str, port: int) -> list:
-    """The llama-server command for one describe model and its vision file."""
-    cmd = [server, "-m", model, "--mmproj", mmproj, "-ngl", "99", "-c", "8192", "-np", "1",
+def gguf_server_command(server: str, model: str, mmproj: str, port: int,
+                        at_once: int = 1) -> list:
+    """The llama-server command for one describe model and its vision file. `at_once` = how
+    many questions it answers together, each with the same room."""
+    cmd = [server, "-m", model, "--mmproj", mmproj, "-ngl", "99", "-c", str(8192 * at_once),
+           "-np", str(at_once),
            "--host", "127.0.0.1", "--port", str(port), "--no-webui"]
     if has_word_table(model):
         # Table in normal memory, read from the file as needed; the rest on the card.

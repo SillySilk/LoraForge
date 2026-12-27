@@ -92,7 +92,8 @@ def main() -> int:
             draft = recheck_text(image, current, backend.ask, omit=omit, log=log)
         else:
             draft = layout_for(image, backend.ask, canvas=args.canvas, omit=omit, log=log,
-                               think_find=args.think_find, pick=_who_is_who(args.out))
+                               think_find=args.think_find, pick=_who_is_who(args.out),
+                               at_once=backend.at_once)
     except be.BackendError as e:
         print(f"[Layout] ERROR: {e}", flush=True)
         return 1

@@ -42,6 +42,8 @@ class _Down(Exception):
 
 
 class _Model:
+    at_once = 1
+
     def __init__(self, log):
         self.log = log
         log.append("open")
@@ -61,7 +63,8 @@ def _layout(answers):
     """A stand-in for layout_for: each call takes the next answer."""
     calls = []
 
-    def fake(image, ask, omit=(), log=None, think_find=False, pick=None, hint=""):
+    def fake(image, ask, omit=(), log=None, think_find=False, pick=None, hint="",
+             at_once=1):
         assert think_find or len(calls) == 2     # only a last try skips the look-over
         calls.append(hint)
         a = answers.pop(0)
@@ -473,3 +476,54 @@ def test_a_big_cast_never_pushes_whos_whos_buttons_off_the_screen(tmp_path, monk
     assert d.windowState() & wd.Qt.WindowMaximized
     assert d.minimumSizeHint().height() < 640
     d.close()
+
+
+def test_everyone_matched_to_a_person_is_accepted_at_once(monkeypatch, tmp_path):
+    from ui import whos_who_dialog as wd
+    f = _set(tmp_path, *[f"Jack_00{i}_Character.png" for i in range(1, 5)], "x.png")
+    monkeypatch.setattr(wd, "FaceFinder", lambda pack: _Finder())
+    d = wd.WhosWhoDialog(f, "", True)
+    _wait(d)
+    before = ww.marks(f)
+    assert "to check" in d._show.itemText(2) and d._accept.isHidden()
+    d._show.setCurrentIndex(2)
+    d._lay_out()
+    shown = d._shown()
+    assert len(shown) == 5 and d._accept.text() == "All 5 are Jack"
+    combo = shown[-1]._combo                 # one is wrong: put right before accepting the rest
+    combo.setCurrentIndex(combo.findData(ww.NOBODY))
+    combo.activated.emit(0)
+    assert len(d._shown()) == 4
+    d._accept.click()
+    assert all(t.how == ww.YOU for t in d._shown()) and d._accept.isHidden()
+    assert d._show.currentText() == "Jack"
+    after = ww.marks(f)
+    assert sum(before[i] != after[i] for i in before) == 1     # agreeing never has boxes redone
+    d._undo.click()
+    assert all(t.how != ww.YOU for t in d._shown()) and len(d._shown()) == 4
+    assert d._undo.isHidden()
+    d.close()
+
+
+def test_pictures_done_together_survive_the_one_the_model_stops_on(monkeypatch, tmp_path, capsys):
+    f = _set(tmp_path, *[f"Jack_00{i}_Character.png" for i in range(1, 7)])
+    ww.scan(f, _Finder())
+    log, bad = [], "Jack_003_Character.png"
+
+    def draft_for(job, _ask, at_once):
+        assert at_once == 3
+        script._say(f"start {Path(job['image']).name}")
+        if Path(job["image"]).name == bad:
+            raise _Down("gone")
+        script._say(f"end {Path(job['image']).name}")
+        return _draft(), WHO
+    monkeypatch.setattr(script, "draft_for", draft_for)
+    monkeypatch.setattr(_Model, "at_once", 3)
+    assert script.run(ww.layout_jobs(f), lambda: _Model(log), _Down) == 5
+    assert [Path(j["image"]).name for j in ww.layout_jobs(f)] == [bad]
+    assert log.count("open") == log.count("close") <= 3
+    said = capsys.readouterr().out.splitlines()
+    for n in (1, 2, 4, 5, 6):               # each picture's lines stay together
+        at = said.index(f"end Jack_00{n}_Character.png")
+        assert said[at - 1] == f"start Jack_00{n}_Character.png" and "[Boxes]" in said[at + 1]
+    assert sum("[Boxes] (" in line for line in said) == 6

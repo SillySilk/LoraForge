@@ -21,6 +21,7 @@ jc = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(jc)
 log = jc.log
 
+AT_ONCE = 4            # questions llama.cpp answers together (measured 2026-12-26)
 SYSTEM = "You are a careful image analyst."
 
 
@@ -59,6 +60,7 @@ def _data_url(image) -> str:
 
 class GgufBackend:
     """A private llama-server for one local GGUF + mmproj, started as joycaption_run does."""
+    at_once = AT_ONCE
 
     def __init__(self, gguf_model: str, gguf_mmproj: str, llama_server: str, max_time: float):
         root = str(_HERE.parent)
@@ -74,7 +76,7 @@ class GgufBackend:
                                f"Re-run install.bat to fetch it.")
         self.max_time = max_time
         port = jc._free_port()
-        cmd = gguf_server_command(str(server), gguf_model, gguf_mmproj, port)
+        cmd = gguf_server_command(str(server), gguf_model, gguf_mmproj, port, self.at_once)
         log(f"[Layout] Loading {Path(gguf_model).name} with llama.cpp…")
         flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         self.server_log = Path(root) / "logs" / "llama_server.log"
@@ -124,6 +126,7 @@ class GgufBackend:
 
 class TransformersBackend:
     """A Hugging Face vision model, loaded 4-bit as joycaption_run loads it."""
+    at_once = 1
 
     def __init__(self, model_id: str, cache_dir: str, no_4bit: bool, max_time: float):
         import torch

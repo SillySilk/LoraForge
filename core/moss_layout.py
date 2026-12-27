@@ -10,6 +10,7 @@ import json
 import math
 import re
 from collections import Counter
+from functools import partial
 
 from core.moss_cast import known_line, known_tag, outfit_prompt, picks_for
 
@@ -915,6 +916,16 @@ def recheck_text(image, draft: dict, ask, omit=frozenset(), log=print):
     return out
 
 
+def all_at_once(asks: list, at_once: int) -> list:
+    """Each of `asks` called, their answers in the same order. `at_once` = how many questions
+    the model can take together (the backend's own `at_once`)."""
+    if at_once < 2:
+        return [a() for a in asks]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(at_once) as pool:
+        return list(pool.map(lambda a: a(), asks))
+
+
 def _apply_picks(pick, names: dict, boxes: dict) -> dict:
     """Ask the picker who is who; picked characters' names become their initials in `names`.
     Returns id -> pick for the picked ones. Someone picked as an unknown man or woman only
@@ -927,7 +938,7 @@ def _apply_picks(pick, names: dict, boxes: dict) -> dict:
 
 
 def make_layout(image, ask, omit=frozenset(), log=print, think_find=False, pick=None,
-                hint=""):
+                hint="", at_once: int = 1):
     """The two passes: find and box things, then describe each box and the whole
     picture. `ask(image, prompt, max_tokens) -> str` is the describe model; `omit` holds
     OMIT_KEYS to leave out. With `think_find` the model first notes who and what is in
@@ -1000,47 +1011,58 @@ def make_layout(image, ask, omit=frozenset(), log=print, think_find=False, pick=
     words = [e["text"] for e, _ in boxed if e["label"] == "text"]
     said = omit | {"text"} if words else omit
 
-    items, captioned, cast_looks = [], set(), []
+    # Every answer below stands on its own, so a model that can take several at once does.
+    cast = [names[id(eb)] for eb in boxed if id(eb) in names]
+    asks = []
     for eb in boxed:
-        entry, box = eb
+        entry, box, name = eb[0], eb[1], names.get(id(eb))
         crop = _crop(image, box, width, height)
         if entry["label"] == "text":
-            caption = _text_caption(ask, image, box, width, height, entry["text"], omit, log)
+            asks.append(partial(_text_caption, ask, image, box, width, height, entry["text"],
+                                omit, log))
         else:
             others = [n for k, n in names.items() if k != id(eb)]
-            prompt = box_prompt(entry["label"], names.get(id(eb), entry["name"]), said, others)
-            caption = drop_quoting(clean_caption(ask(crop, prompt, BOX_TOKENS)), words)
+            asks.append(partial(ask, crop, box_prompt(entry["label"], name or entry["name"],
+                                                      said, others), BOX_TOKENS))
+        if name:
+            asks.append(partial(ask, crop, outfit_prompt(name) if id(eb) in known else
+                                character_looks_prompt(name, said), BOX_TOKENS))
+    whole = lambda who: ask(image, summary_prompt(said, folded, who), SUMMARY_TOKENS)
+    asks.append(partial(whole, cast))
+    log("[Layout] boxes found; writing about each one…")
+    replies = iter(all_at_once(asks, at_once))
+
+    items, captioned, cast_looks = [], [], []
+    for eb in boxed:
+        (entry, box), name = eb, names.get(id(eb))
+        caption = next(replies)
+        looks = drop_quoting(clean_caption(next(replies)), words) if name else ""
+        if entry["label"] != "text":
+            caption = drop_quoting(clean_caption(caption), words)
         if not caption:
             log(f"[Layout] no caption for {entry['name']}; box left out.")
             continue
-        if id(eb) in known:
-            caption = with_name(caption, names[id(eb)])
-            outfit = drop_quoting(clean_caption(ask(crop, outfit_prompt(names[id(eb)]),
-                                                    BOX_TOKENS)), words)
-            cast_looks.append(known_line(known[id(eb)], outfit))
-        elif id(eb) in names:
-            caption = with_name(caption, names[id(eb)])
-            looks = clean_caption(ask(crop, character_looks_prompt(names[id(eb)], said),
-                                     BOX_TOKENS))
-            looks = drop_quoting(looks, words)
-            if looks:
-                cast_looks.append(with_name(looks, names[id(eb)]))
+        if name:
+            caption = with_name(caption, name)
+            captioned.append(name)
+            if id(eb) in known:
+                cast_looks.append(known_line(known[id(eb)], looks))
+            elif looks:
+                cast_looks.append(with_name(looks, name))
             else:
-                log(f"[Layout] no description of how {names[id(eb)]} looks.")
+                log(f"[Layout] no description of how {name} looks.")
         item = {"label": entry["label"], "bbox": box,
                 "caption": with_placement(caption, box, width, height)}
         if "text" in entry:
             item["text"] = quoted(entry["text"])
         items.append(item)
-        captioned.add(id(eb))
         log(f"[Layout] ({len(items)}/{len(boxed)}) {entry['label']}: {caption[:60]}")
     if not items:
         log("[Layout] no box got a caption; no layout written.")
         return None
-    cast = [names[k] for k in names if k in captioned]
     try:
-        summary = parse_summary_reply(ask(image, summary_prompt(said, folded, cast),
-                                              SUMMARY_TOKENS))
+        reply = next(replies)
+        summary = parse_summary_reply(reply if captioned == cast else whole(captioned))
     except LayoutError as e:
         log(f"[Layout] the summary pass failed: {e}")
         return None
@@ -1091,7 +1113,7 @@ def parse_canvas_reply(text: str) -> str:
 
 
 def layout_for(image, ask, canvas: str = "auto", omit=frozenset(), log=print,
-               think_find: bool = False, pick=None, hint: str = ""):
+               think_find: bool = False, pick=None, hint: str = "", at_once: int = 1):
     """The layout for a picture of any kind. With canvas "auto" the model says first whether
     it is a single scene, a multi-panel page or a collage; otherwise that is taken as given.
     Panels and collages go to core.moss_panels."""
@@ -1105,7 +1127,7 @@ def layout_for(image, ask, canvas: str = "auto", omit=frozenset(), log=print,
         return make_panel_layout(image, ask, canvas, omit=omit, log=log, pick=pick,
                                  think_find=think_find, hint=hint)
     draft = make_layout(image, ask, omit=omit, log=log, think_find=think_find, pick=pick,
-                        hint=hint)
+                        hint=hint, at_once=at_once)
     if draft is not None:
         draft["summary"]["canvas"] = "single"
     return draft

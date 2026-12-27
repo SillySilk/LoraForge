@@ -1018,8 +1018,12 @@ class MainWindow(QMainWindow):
                                self._dataset_tab.get_trigger_word(), self)
         dialog.boxes_toggled.connect(self._train_tab.set_box_captions)
         dialog.check_requested.connect(lambda: self._dataset_tab.check_boxes(dialog))
+        asked = []
+        dialog.names_requested.connect(lambda: asked.append(True))
         dialog.exec()
         self._show_box_captions()
+        if asked:
+            self._dataset_tab.check_names()
 
     def _boxes_ready(self) -> bool:
         """Before anything unattended starts: is Who's who settled for box captions?"""

@@ -200,9 +200,13 @@ class MossLayoutSetProcess(MossLayoutProcess):
 
 
 class MossNamesProcess(MossLayoutSetProcess):
-    """One picture looked at again for who is who: scripts/moss_names_run.py."""
+    """Pictures looked at again for who is who: scripts/moss_names_run.py."""
 
-    def start_names(self, sdscripts_path: str, job: dict, model_id: str = "",
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.found = {}        # {picture: {box index: name}} for each one looked at
+
+    def start_names(self, sdscripts_path: str, jobs: list, model_id: str = "",
                     cache_dir: str = ""):
         import os
         import tempfile
@@ -210,13 +214,14 @@ class MossNamesProcess(MossLayoutSetProcess):
             return
         fd, self._out = tempfile.mkstemp(prefix="af_names_", suffix=".json")
         os.close(fd)
-        self.found = None      # {box index: name}, None when the look itself failed
-        self._start_file(sdscripts_path, "moss_names_run.py", {**job, "out": self._out},
+        self.found = {}
+        self._start_file(sdscripts_path, "moss_names_run.py", {"jobs": jobs, "out": self._out},
                          model_id, cache_dir)
 
     def _on_finished(self, exit_code: int, status):
         text = Path(self._out).read_text(encoding="utf-8")
         Path(self._out).unlink()
-        if exit_code == 0 and text:
-            self.found = {i: name for name, i in json.loads(text).items()}
+        if text:
+            self.found = {d["image"]: {i: name for name, i in d["found"].items()}
+                          for d in json.loads(text)}
         super()._on_finished(exit_code, status)

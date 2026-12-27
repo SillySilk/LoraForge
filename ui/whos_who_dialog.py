@@ -118,6 +118,7 @@ class _Tile(QFrame):
 class WhosWhoDialog(QDialog):
     boxes_toggled = Signal(bool)
     check_requested = Signal()      # show the picture window; returns once it is closed
+    names_requested = Signal()      # look at every unsure name again; this screen closes first
 
     def __init__(self, folder: str, pack: str, boxes_on: bool, trigger: str = "", parent=None):
         super().__init__(parent)
@@ -178,6 +179,14 @@ class WhosWhoDialog(QDialog):
         self._check.setEnabled(False)
         self._check.clicked.connect(self._check_boxes)
         foot.addWidget(self._check)
+        self._names = QPushButton("Check the names")
+        self._names.setToolTip("Go through the whole set for nothing but who is who. Names from "
+                               "a face or from you are left alone. You see what it found before "
+                               "anything is kept.")
+        self._names.setAutoDefault(False)
+        self._names.setEnabled(False)
+        self._names.clicked.connect(self._check_names)
+        foot.addWidget(self._names)
         foot.addStretch()
         foot.addWidget(done)
 
@@ -209,6 +218,10 @@ class WhosWhoDialog(QDialog):
         self._check.setEnabled(False)
         self._bar.setVisible(True)
         self._scan.start()
+
+    def _check_names(self):
+        self.accept()
+        self.names_requested.emit()
 
     def _check_boxes(self):
         """The other screen can name people too, so this one reads everything again after."""
@@ -243,8 +256,9 @@ class WhosWhoDialog(QDialog):
         self._bar.setVisible(False)
         if self._ready:
             self.refresh()
-            self._check.setEnabled(any(ww.who_or_draft(self._folder, pid)
-                                       for pid in self._data["pictures"]))
+            boxed = any(ww.who_or_draft(self._folder, pid) for pid in self._data["pictures"])
+            self._check.setEnabled(boxed)
+            self._names.setEnabled(boxed)
 
     # ---- people ----
     def _show_people(self):

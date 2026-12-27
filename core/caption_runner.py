@@ -101,6 +101,7 @@ class CaptionJob:
     # Just these pictures, described again whatever they have (the picture window's Rerun
     # names). None = the whole set, by `policy`.
     only: list = None
+    keep_typed: bool = False    # with `only`: leave captions edited by hand as they are
 
     def combine_prefix(self) -> str:
         """What `combine_all(prefix=...)` receives. The trigger is NOT a separate
@@ -119,8 +120,10 @@ def plan_stages(job: CaptionJob, state) -> list:
                 f"{VALID_STAGES}")
     if job.only is not None:
         boxes = [j["image"] for j in whos_who.layout_jobs(job.dataset_folder, only=job.only)]
+        words = [i for i in job.only
+                 if not (job.keep_typed and named_captions.edited_by_hand(i))]
         return ([("layout", boxes)] if boxes and "layout" in job.chain else []) + [
-            (s, list(job.only)) for s in ("describe", "combine") if s in job.chain]
+            (s, list(words)) for s in ("describe", "combine") if s in job.chain and words]
     if "layout" in job.chain:
         # Boxes come first: the descriptions are told who they found where. They keep their
         # own record of what is done, so a set whose captions are finished can still have
@@ -316,8 +319,14 @@ class CaptionRunner(QObject):
         one stuck picture would otherwise always read as a total failure. False only when
         most of the set has no boxes."""
         folder = self._job.dataset_folder
-        if self._job.only is not None:       # one picture, asked for: never binned
-            return not whos_who.layout_jobs(folder, only=self._job.only)
+        if self._job.only is not None:       # pictures asked for by name: never binned
+            waiting = {j["image"] for j in whos_who.layout_jobs(folder, only=self._job.only)}
+            for i in sorted(waiting):
+                self._on_log(f"[Boxes] no new boxes for {Path(i).name}, so its description "
+                             f"stays as it was.")
+            left = ((s, [i for i in images if i not in waiting]) for s, images in self._stages)
+            self._stages = [(s, images) for s, images in left if images]
+            return len(waiting) < len(self._job.only)
         total = len(whos_who.pictures(folder))
         jobs = whos_who.layout_jobs(folder)
         waiting = {j["image"] for j in jobs}

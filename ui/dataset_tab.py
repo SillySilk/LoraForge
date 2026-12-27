@@ -380,9 +380,10 @@ class DatasetTab(QWidget):
         self._runner.pictures_removed.connect(self._on_pictures_removed)
         self._runner.finished.connect(self._on_caption_finished)
         self._names = MossNamesProcess(self)      # the picture window's Rerun names
-        self._names.log_line.connect(self._on_runner_log)
+        self._names.log_line.connect(self._on_names_log)
         self._names.finished.connect(self._on_names_looked)
         self._names_path = ""     # the picture it is at work on, through to its description
+        self._names_set = False   # it is going through the whole set (Check the names)
         self._auto_mode = False   # True while the Home pipeline runs the chain headless
         self._start_cancelled = False  # True when the user cancelled the conflict dialog
         self._active_chain = None  # job.chain of the in-flight runner run -> phase_text()
@@ -1729,7 +1730,76 @@ class DatasetTab(QWidget):
         self._phase_label.setText("Names…")
         pane.set_looking(True, "Looking at who is who…")
         model, cache, _label = read_describe_defaults()
-        self._names.start_names(self._sdscripts_path, job, model, cache or "")
+        self._names.start_names(self._sdscripts_path, [job], model, cache or "")
+
+    # ---- Check the names, for the whole set (Who's who) ----
+    def check_names(self):
+        jobs = whos_who.names_jobs(self._folder_path)
+        problem = (self._busy_message() if self._captioning_blocked() else
+                   "Set the sd-scripts path in Setup first." if not self._sdscripts_path else
+                   layout_model_problem(read_describe_defaults()[0]) or (
+                       "" if jobs else "Everyone boxed was named by their face or by you, or "
+                       "has no solo picture to compare with. There is nothing to check."))
+        if problem:
+            QMessageBox.information(self, "Check the names", problem)
+            return
+        self._names_set = True
+        self._process_btn.setEnabled(False)
+        self._begin_runner_ui()
+        self._phase_label.setText("Names…")
+        model, cache, _label = read_describe_defaults()
+        self._names.start_names(self._sdscripts_path, jobs, model, cache or "")
+
+    def _on_names_log(self, line: str):
+        self._on_runner_log(line)
+        t = parse_progress(line)
+        if t is not None:
+            self._on_runner_tick(t.phase, t.done, t.total, t.filename)
+
+    def _on_names_checked(self, ok: bool):
+        """Show what the check found, and keep it only when the user agrees."""
+        looked = self._names.found
+        if not looked:
+            QMessageBox.warning(self, "Check the names",
+                                "Stopped before any picture was checked." if self._caption_stopped
+                                else "The check failed. The log on the Dataset tab says why.")
+            return
+        new = whos_who.names_found(self._folder_path, looked)
+        unsure = sum(len(j["solos"]) > len(looked[j["image"]])
+                     for j in whos_who.names_jobs(self._folder_path) if j["image"] in looked)
+        text = f"{len(looked)} picture(s) checked." + (
+            f"\n{unsure} still have somebody it can't tell. They are in Who's who." if unsure else "")
+        stopped = "" if ok else "\nIt stopped before the end."
+        if not new:
+            QMessageBox.information(self, "Check the names", text + stopped
+                                    + "\n\nIt found no names to add or change.")
+            return
+        lines = [f"{Path(i).name}: {', '.join(new[i][n] for n in sorted(new[i]))}" for i in new]
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Question)
+        box.setWindowTitle("Check the names")
+        box.setTextFormat(Qt.PlainText)
+        box.setText(f"{text}{stopped}\n\nNew or changed names in {len(new)} picture(s):\n\n"
+                    + "\n".join(lines[:12])
+                    + (f"\nand {len(lines) - 12} more" if len(lines) > 12 else "")
+                    + "\n\nThose pictures need their boxes and descriptions made again, about a "
+                    "minute each. Captions you typed by hand are left alone.")
+        now = box.addButton("Keep and remake them now", QMessageBox.AcceptRole)
+        later = box.addButton("Keep, remake on the next run", QMessageBox.ActionRole)
+        box.addButton("Don't keep", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() not in (now, later):
+            return
+        whos_who.keep_names(self._folder_path, new)
+        if box.clickedButton() is now:
+            self._remake(list(new))
+
+    def _remake(self, images: list):
+        """Boxes again for these pictures, and descriptions for the ones not typed by hand."""
+        job = self._build_caption_job(cp.KEEP)
+        chain = ["layout"] + [s for s in job.chain if s in ("describe", "combine")]
+        self._auto_mode = False
+        self._start_runner_or_warn(replace(job, chain=chain, only=images, keep_typed=True))
 
     def _may_rewrite(self, path: str, first: str = "") -> bool:
         """Ask before names are kept, or a caption typed by hand is replaced."""
@@ -1744,10 +1814,15 @@ class DatasetTab(QWidget):
         return ask.exec() == QMessageBox.Yes
 
     def _on_names_looked(self, ok: bool):
-        path, found = self._names_path, self._names.found
         self._end_runner_ui()
         self._process_btn.setEnabled(True)
         self._phase_label.setText("Idle")
+        if self._names_set:
+            self._names_set = False
+            self._on_names_checked(ok)
+            return
+        path = self._names_path
+        found = self._names.found.get(path)
         if not ok or found is None or self._editor is None:
             self._names_done("Stopped." if self._caption_stopped else
                              "The look at the names failed. The log on the Dataset tab says why.")

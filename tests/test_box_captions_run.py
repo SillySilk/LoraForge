@@ -450,6 +450,7 @@ def test_the_whos_who_button_opens_the_window_with_the_face_files_found(tmp_path
             opened.append((folder, pack))
             self.boxes_toggled = types.SimpleNamespace(connect=lambda _slot: None)
             self.check_requested = types.SimpleNamespace(connect=lambda _slot: None)
+            self.names_requested = self.check_requested
 
         def exec(self):
             opened.append("shown")

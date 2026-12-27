@@ -784,7 +784,20 @@ def names_job(folder: str, image: str) -> dict:
     """What "Rerun names" has to settle in one boxed picture: {"boxes": {index in its `who`:
     box in pixels}, "solos": {name: [paths]}}. A name that came from a face or from the user
     is settled; one that was only matched by looks is looked at again."""
-    pid, data = picture_id(image), load(folder)
+    data = load(folder)
+    return _names_job(folder, data, resolve(data), solo_pictures(folder, data), image)
+
+
+def names_jobs(folder: str) -> list:
+    """names_job for every picture of the set with something to settle."""
+    data = load(folder)
+    answers, solos = resolve(data), solo_pictures(folder, data)
+    jobs = (_names_job(folder, data, answers, solos, i) for i in pictures(folder))
+    return [j for j in jobs if j["boxes"] and any(j["solos"].values())]
+
+
+def _names_job(folder: str, data: dict, answers: dict, solos: dict, image: str) -> dict:
+    pid = picture_id(image)
     raw, pic = raw_layout(folder, pid), data["pictures"].get(pid)
     who = [p for p in raw.get("who") or [] if p["box"]]
     if not pic or raw.get("edited"):
@@ -795,10 +808,33 @@ def names_job(folder: str, image: str) -> dict:
     w, h = pic["size"]
     boxes = {i: [v * s / 1000 for v, s in zip(p["box"], (w, h, w, h))]
              for i, p in enumerate(who) if held[i] is None}
-    left = [p["name"] for p in people_in(data, pid, resolve(data)) if p["name"] not in held]
-    solos = solo_pictures(folder, data) if boxes and left else {}
+    left = [p["name"] for p in people_in(data, pid, answers) if p["name"] not in held]
     return {"image": image, "boxes": boxes if left else {},
             "solos": {n: [i for i in solos.get(n, ()) if i != image] for n in left}}
+
+
+def names_found(folder: str, found: dict) -> dict:
+    """{picture: {box index: name}} of what "Check the names" found, less what the set
+    already says."""
+    data, out = load(folder), {}
+    for image, names in found.items():
+        pid = picture_id(image)
+        now = box_answers(data, pid, [p for p in who_found(folder, pid) if p["box"]])
+        new = {i: n for i, n in names.items() if now[i] != n}
+        if new:
+            out[image] = new
+    return out
+
+
+def keep_names(folder: str, found: dict) -> None:
+    """Take names_found's names as the user's own."""
+    data = load(folder)
+    for image, names in found.items():
+        pid = picture_id(image)
+        who = [p for p in who_found(folder, pid) if p["box"]]
+        for i, name in names.items():
+            name_box(data, pid, who[i]["box"], name)
+    save(folder, data)
 
 
 def summary(data: dict, answers: dict = None) -> dict:

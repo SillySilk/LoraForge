@@ -1,8 +1,8 @@
-"""Look at one picture again for nothing but who is who ("Rerun names").
+"""Look at pictures again for nothing but who is who ("Rerun names", "Check the names").
 
-Launched by core/moss_layout_process.MossNamesProcess with core.whos_who.names_job's file.
-Writes {name: box index} for the people it is sure of to the job's "out". Exit 1 only when
-the model could not be used.
+Launched by core/moss_layout_process.MossNamesProcess with {"jobs": [core.whos_who.names_job],
+"out": file}. After each picture the out file holds [{"image", "found": {name: box index}}] so
+far, so a stopped run keeps what it did. Exit 1 only when the model could not be used.
 """
 import argparse
 import importlib.util
@@ -25,6 +25,22 @@ def look(job: dict, ask) -> dict:
                      boxes_run._say)
 
 
+def run(jobs: list, out: Path, ask) -> None:
+    done = []
+    for n, job in enumerate(jobs, 1):
+        found = {}
+        try:
+            found = look(job, ask)
+        except OSError as e:           # one unreadable picture must not end the check
+            boxes_run._say(f"[Names] {e}")
+        done.append({"image": job["image"], "found": found})
+        part = out.with_suffix(".part")
+        part.write_text(json.dumps(done, ensure_ascii=False), encoding="utf-8")
+        part.replace(out)
+        boxes_run._say(f"[Names] ({n}/{len(jobs)}) {Path(job['image']).name}: "
+                       f"{len(found)} of {len(job['solos'])} found")
+
+
 def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument("job")
@@ -41,18 +57,17 @@ def main() -> int:
     if not (args.model_id or args.gguf_model):
         boxes_run._say("[Names] ERROR: no describe model set. Pick one in Setup.")
         return 1
-    job = json.loads(Path(args.job).read_text(encoding="utf-8"))
+    todo = json.loads(Path(args.job).read_text(encoding="utf-8"))
     be = boxes_run._backend_module()
     try:
         backend = be.open_backend(args)
         try:
-            found = look(job, backend.ask)
+            run(todo["jobs"], Path(todo["out"]), backend.ask)
         finally:
             backend.close()
     except be.BackendError as e:
         boxes_run._say(f"[Names] ERROR: {e}")
         return 1
-    Path(job["out"]).write_text(json.dumps(found, ensure_ascii=False), encoding="utf-8")
     return 0
 
 

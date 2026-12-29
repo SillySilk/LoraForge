@@ -234,6 +234,22 @@ def test_looks_keep_only_what_lasts(said, kept):
     assert ml.lasting_looks(said, "Man3") == kept
 
 
+@pytest.mark.parametrize("said, kept", [
+    ("The palette is earthy tones\u2014muted beiges, greys, and browns\u2014punctuated by the black "
+     "of the character's hair and clothing, and a red pendant. It is sunny.",
+     "The palette is earthy tones\u2014muted beiges, greys, and browns. It is sunny."),
+    ("The theme is a noir mystery, conveyed through the character's actions.",
+     "The theme is a noir mystery."),
+    ("The steel is grey, contrasted by the deep, rich green of the apron and the curly hair.",
+     "The steel is grey."),
+    ("Woman1 explores an alley. The walls are brick.", "The walls are brick."),
+    ("A crowd of people fills the square.", "A crowd of people fills the square."),
+])
+def test_scene_keeps_only_the_place(said, kept):
+    assert ml.place_only(said, ["Woman1"]) == kept
+    assert ml.place_only(said) == said      # nobody boxed: left as it is
+
+
 def test_main_caption_is_the_place_without_its_characters():
     """The scene paragraph used to describe the people a third time (2026-12-28)."""
     with_cast = ml.summary_prompt(characters=["Woman1"])

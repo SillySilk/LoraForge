@@ -33,7 +33,7 @@ def outfit_prompt(name: str) -> str:
     # Saved descriptions rarely cover clothing, so it is read from the picture.
     return (f'In one sentence, say only what {name} wears in this crop, or how undressed '
             f'they are, starting with "They wear" or "They are". Do not describe their body, '
-            f'face, pose or the setting. If anyone else is partly in the crop, describe only '
+            f'face, expression, pose, anything they hold or carry, or the setting. If anyone else is partly in the crop, describe only '
             f'{name}. Describe nudity plainly; never skip or soften it.')
 
 

@@ -189,7 +189,7 @@ import re
 from core.moss_cast import known_line, known_tag, outfit_prompt, picks_for
 from core.moss_layout import (BOX_TOKENS, FIND_TOKENS, SUMMARY_TOKENS, _crop, _inside_share,
                               _read_text, _rules, _text_caption, build_draft, canvas_size,
-                              character_looks_prompt, drop_quoting, merge_text, quoted,
+                              _place_colours, character_looks_prompt, drop_quoting, lasting_looks, merge_text, quoted,
                               to_canvas_box, validate_draft, with_name)
 
 
@@ -235,8 +235,10 @@ def panel_summary_prompt(kind: str, settings, omit=frozenset(), characters=()) -
                                          'painting, anime)')
     who = ""
     if characters:
-        who = (" The characters (" + ", ".join(characters) + ") are described separately: do "
-               "not describe how any character looks or what they wear, or what they are doing.")
+        who = (" The characters (" + ", ".join(characters) + ") are described separately, so "
+               "write the caption as if they had all stepped out of the picture: do not mention "
+               "them, how any character looks or what they wear, or what they are doing, "
+               "holding or feeling." + _place_colours(omit))
     if "style" not in omit:
         who += (' Do not mention the medium or art style outside "meta".')
     return (f'Describe this whole {page} for an image generator. Reply with JSON only: '
@@ -353,8 +355,8 @@ def make_panel_layout(image, ask, kind: str, omit=frozenset(), log=print, pick=N
         if i in known:
             outfit = ""
             if c["same_outfit"] and box is not None:
-                outfit = drop_quoting(clean_caption(ask(_crop(image, box, width, height),
-                                                        outfit_prompt(name), BOX_TOKENS)), words)
+                outfit = lasting_looks(drop_quoting(clean_caption(ask(
+                    _crop(image, box, width, height), outfit_prompt(name), BOX_TOKENS)), words), name)
             lines[name] = known_line(known[i], outfit)
             continue
         if box is None:
@@ -363,8 +365,8 @@ def make_panel_layout(image, ask, kind: str, omit=frozenset(), log=print, pick=N
         if "characters" in omit and not c["same_outfit"]:
             continue        # no features and no outfit: nothing for their line to say
         crop = _crop(image, box, width, height)
-        looks = drop_quoting(clean_caption(ask(crop, character_looks_prompt(
-            name, said, clothing=c["same_outfit"]), BOX_TOKENS)), words)
+        looks = lasting_looks(drop_quoting(clean_caption(ask(crop, character_looks_prompt(
+            name, said, clothing=c["same_outfit"]), BOX_TOKENS)), words), name)
         if looks:
             lines[name] = with_name(looks, name)
         else:

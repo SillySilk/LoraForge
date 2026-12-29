@@ -380,6 +380,29 @@ def merge_text(boxed: list) -> list:
     return out
 
 
+_CUT_FROM = re.compile(r"\s*[,;\u2013\u2014]\s*(?=(?:and|with|while|as|where|\w+ed|\w+ing)\b)", re.I)
+
+
+def place_only(text: str, names=()) -> str:
+    """The scene without what it says about the boxed characters. The prompts ask for this
+    too, but on a comic page the model still lists the colours of their hair and clothes
+    (2026-12-28). A sentence is cut back to the clause before the character comes up, or
+    dropped when there is none."""
+    if not names:
+        return text
+    about = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, names)) + r"|characters?|protagonists?|"
+                       r"figures?|hair|clothes|clothing|outfits?|attire)(?!\w)", re.I)
+    kept = []
+    for s in re.split(r"(?<=[.!?])\s+", text.strip()):
+        found = about.search(s)
+        if found:
+            cuts = [m.start() for m in _CUT_FROM.finditer(s, 0, found.start())]
+            s = s[:cuts[-1]] + "." if cuts else ""
+        if s:
+            kept.append(s)
+    return " ".join(kept)
+
+
 def _place_colours(omit) -> str:
     # Asked for the colours, the model listed the characters' hair and clothes (2026-12-28).
     return "" if "color" in omit else (" Name only the colours of the place itself, never those "
@@ -1111,6 +1134,7 @@ def make_layout(image, ask, omit=frozenset(), log=print, think_find=False, pick=
         log(f"[Layout] the summary pass failed: {e}")
         return None
     summary["caption"] = drop_quoting(summary["caption"], words) or summary["caption"]
+    summary["caption"] = place_only(summary["caption"], captioned) or summary["caption"]
     if cast_looks:   # one line per character, as the extension's Characters list writes them
         summary["caption"] = "\n".join([summary["caption"]] + cast_looks)
     if not summary["meta"] or "style" in omit:

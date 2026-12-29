@@ -189,7 +189,8 @@ import re
 from core.moss_cast import known_line, known_tag, outfit_prompt, picks_for
 from core.moss_layout import (BOX_TOKENS, FIND_TOKENS, SUMMARY_TOKENS, _crop, _inside_share,
                               _read_text, _rules, _text_caption, build_draft, canvas_size,
-                              _place_colours, character_looks_prompt, drop_quoting, lasting_looks, merge_text, quoted,
+                              _place_colours, character_looks_prompt, drop_quoting, lasting_looks, merge_text,
+                              place_only, quoted,
                               to_canvas_box, validate_draft, with_name)
 
 
@@ -238,7 +239,7 @@ def panel_summary_prompt(kind: str, settings, omit=frozenset(), characters=()) -
         who = (" The characters (" + ", ".join(characters) + ") are described separately, so "
                "write the caption as if they had all stepped out of the picture: do not mention "
                "them, how any character looks or what they wear, or what they are doing, "
-               "holding or feeling." + _place_colours(omit))
+               "holding or feeling, and give the theme as a genre or mood, not as a story." + _place_colours(omit))
     if "style" not in omit:
         who += (' Do not mention the medium or art style outside "meta".')
     return (f'Describe this whole {page} for an image generator. Reply with JSON only: '
@@ -408,7 +409,8 @@ def make_panel_layout(image, ask, kind: str, omit=frozenset(), log=print, pick=N
         log(f"[Layout] the summary pass failed: {e}")
         return None
     body = " ".join(drop_quoting(p, words) or p for p in (
-        _page_words(kind, phrases, summary["frame"]), summary["setting"], summary["caption"]) if p)
+        _page_words(kind, phrases, summary["frame"]), place_only(summary["setting"], names),
+        place_only(summary["caption"], names)) if p)
     count = _head_count(len(cast), page)
     out = {"caption": " ".join(p for p in (body, count) if p), "canvas": kind}
     if summary["meta"] and "style" not in omit:

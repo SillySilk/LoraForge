@@ -91,3 +91,8 @@ def test_panel_fallback_passes_pick():
     mpn.make_panel_layout(_image(), _PanelAsk(panels='{"panels": []}'), "multi_panel",
                           log=lambda m: None, pick=lambda found: seen.append(found) or {})
     assert seen
+
+
+def test_outfit_leaves_out_expression_and_held_things():
+    from core.moss_cast import outfit_prompt
+    assert "expression, pose, anything they hold" in outfit_prompt("(MR)")

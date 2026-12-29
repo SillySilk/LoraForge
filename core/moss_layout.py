@@ -177,6 +177,41 @@ def character_box_prompt(name: str, omit=frozenset(), others=()) -> str:
             + _NO_PLACE.format("the character") + with_whom + FRANK + _box_rules(omit))
 
 
+# The looks are repeated wherever the character is, so anything of the moment in them
+# (a grin, hands in pockets) fights the box that says what they are doing there
+# (maintainer decision 2026-12-28).
+ONLY_LASTING = (" Say only what stays the same from one picture to the next; never "
+                "mention a smile or other expression, their gaze, a gesture, their hands, or "
+                "anything they hold or carry. Stop after two sentences.")
+
+LOOKS_SENTENCES = 3     # asked for two; a model that rambles repeats itself until cut off
+_MOMENT = (r"(?:hold(?:s|ing)|carr(?:ies|ying)|grip(?:s|ping)|clutch(?:es|ing)|smil(?:es|ing)|"
+           r"grin(?:s|ning)|frown(?:s|ing)|laugh(?:s|ing)|scowl(?:s|ing)|"
+           r"look(?:s|ing) (?:at|toward|towards|directly|forward|up|down|away))\b")
+_WHO_IS = r"(?:(?:he|she|they|it)\s+)?(?:(?:is|are)\s+)?"
+_MOMENT_CLAUSE = re.compile(r"(?:,\s*(?:and\s+|while\s+)?|\s+(?:and|while)\s+)" + _WHO_IS + _MOMENT
+                            + r"[^,.;]*", re.I)
+_IN_HAND = re.compile(r",?\s+(?:with|and)\s+(?:an?|the|his|her|their|its)\s+[^,.;]*?"
+                      r"\b(?:held|gripped|clutched|in (?:his|her|their|its|one|both) (?:\w+ )?hands?)\b[^,.;]*"
+                      r"|,?\s+(?:and|with|while|leaving)\s+(?:his|her|their|its)\s+(?:hands?|arms|face)\s+"
+                      r"[^,.;]*\b(?:empty|sides?|neutral|blank|relaxed)\b[^,.;]*", re.I)
+_MOMENT_FACE = re.compile(r"(?:,?\s+and|,)?\s+(?:with|and)\s+(?:an?|his|her|their|its)\s+(?:[\w-]+,?\s+){0,4}?"
+                          r"(?:smile|grin|frown|scowl|expression)\b(?:\s+on\s+\w+\s+face)?", re.I)
+
+
+def lasting_looks(text: str, name: str = "") -> str:
+    """How a character looks without what they are doing just now. The prompt asks for this
+    too, but the model still adds a held umbrella or a smile now and then (2026-12-28)."""
+    subject = r"(?:he|she|they|it" + (r"|" + re.escape(name) if name else "") + r")"
+    doing = re.compile(subject + r":?\s+(?:(?:is|are)\s+)?" + _MOMENT, re.I)
+    kept = []
+    for s in re.split(r"(?<=[.!?])\s+", text.strip()):
+        s = _MOMENT_FACE.sub("", _IN_HAND.sub("", _MOMENT_CLAUSE.sub("", s))).strip()
+        if s and not doing.match(s):
+            kept.append(s if s[-1] in ".!?" else s + ".")
+    return " ".join(kept[:LOOKS_SENTENCES])
+
+
 def character_looks_prompt(name: str, omit=frozenset(), clothing: bool = True) -> str:
     """How one character looks, from their own crop, for their line in the main caption
     (maintainer decision 2026-12-16): every boxed character is described there by name,
@@ -192,7 +227,7 @@ def character_looks_prompt(name: str, omit=frozenset(), clothing: bool = True) -
             f'with "{name}", describe how {name} looks: {looks}. Do not say what they are '
             f'doing, their pose or expression, or where they are, and do not describe the '
             f'setting. If anyone else is partly in the crop, describe only {name}.'
-            + FRANK + _box_rules(omit))
+            + ONLY_LASTING + FRANK + _box_rules(omit))
 
 
 def with_name(caption: str, name: str) -> str:
@@ -345,6 +380,12 @@ def merge_text(boxed: list) -> list:
     return out
 
 
+def _place_colours(omit) -> str:
+    # Asked for the colours, the model listed the characters' hair and clothes (2026-12-28).
+    return "" if "color" in omit else (" Name only the colours of the place itself, never those "
+                                       "of anyone's hair, skin, clothes or belongings.")
+
+
 def summary_prompt(omit=frozenset(), mention=(), characters=()) -> str:
     parts = []
     parts.append("overall theme" if "background" in omit else "overall theme and setting")
@@ -359,9 +400,12 @@ def summary_prompt(omit=frozenset(), mention=(), characters=()) -> str:
     also = (" Mention these in the caption too: " + ", ".join(mention) + ".") if mention else ""
     who = ""
     if characters:
-        who = (" The characters (" + ", ".join(characters) + ") are described separately: "
-               "do not describe how any character looks or what they wear, what they are "
-               "doing, their pose or expression, or where they are in the picture.")
+        who = (" The characters (" + ", ".join(characters) + ") are described separately, "
+               "so the caption is only about the place around them. Write it as if they had "
+               "all stepped out of the picture: no people or creatures from that list, not how "
+               "any character looks or what they wear, not what they are doing or holding, "
+               "not their pose or expression, and nothing about figures, interaction or "
+               "action." + _place_colours(omit))
     if "style" not in omit:
         who += (' The caption must not mention the medium or art style (for example comic, '
                 'painting, photo or 3D render); those words go only in "meta".')
@@ -1036,7 +1080,7 @@ def make_layout(image, ask, omit=frozenset(), log=print, think_find=False, pick=
     for eb in boxed:
         (entry, box), name = eb, names.get(id(eb))
         caption = next(replies)
-        looks = drop_quoting(clean_caption(next(replies)), words) if name else ""
+        looks = lasting_looks(drop_quoting(clean_caption(next(replies)), words), name) if name else ""
         if entry["label"] != "text":
             caption = drop_quoting(clean_caption(caption), words)
         if not caption:

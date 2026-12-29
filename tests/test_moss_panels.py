@@ -271,3 +271,11 @@ def test_no_cast_no_head_count():
     d = mp.make_panel_layout(_image(), _PanelAsk(cast='{"cast": []}'), "multi_panel",
                              log=lambda m: None)
     assert "characters appear" not in d["summary"]["caption"]
+
+
+def test_page_caption_leaves_the_characters_out():
+    from core.moss_panels import panel_summary_prompt
+    with_cast = panel_summary_prompt("multi_panel", [], characters=["Woman1"])
+    assert "stepped out of the picture" in with_cast
+    assert "only the colours of the place itself" in with_cast
+    assert "stepped out" not in panel_summary_prompt("multi_panel", [])

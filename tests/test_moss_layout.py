@@ -207,9 +207,40 @@ def test_looks_in_main_caption_actions_in_boxes():
     assert len(looks) == 1 and '"Marge Simpson"' in looks[0]
     assert "hair" in looks[0] and "clothing" in looks[0]
     assert "Do not say what they are doing" in looks[0]
+    assert ml.ONLY_LASTING in looks[0] and "never mention a smile" in looks[0]
     assert d["items"][0]["caption"].startswith("Marge Simpson: ")
     assert d["summary"]["caption"] == ("A cosy watercolor kitchen.\n"
                                        "Marge Simpson: Tall, in a green apron.")
+
+
+@pytest.mark.parametrize("said, kept", [
+    ("Man3 has brown hair. He is in a grey suit with a white shirt, and he holds a closed "
+     "black umbrella in his right hand.",
+     "Man3 has brown hair. He is in a grey suit with a white shirt."),
+    ("Man3 has brown hair. He is holding a lantern.", "Man3 has brown hair."),
+    ("Man3 is smiling. He wears a red coat while carrying a bag.", "He wears a red coat."),
+    ("Man3 has a round face with a wide, toothy grin and large eyes.",
+     "Man3 has a round face and large eyes."),
+    ("Man3 has large eyes and a wide, toothy grin.", "Man3 has large eyes."),
+    ("He wears a suit over a white shirt, with a black umbrella held in his right hand.",
+     "He wears a suit over a white shirt."),
+    ("He is in a grey suit, and his hands are empty at his sides.", "He is in a grey suit."),
+    ("He has a scar and a gold ring, with dark trousers.", "He has a scar and a gold ring, with dark trousers."),
+    ("They wear a blue coat, a scarf, and boots.", "They wear a blue coat, a scarf, and boots."),
+    ("Man3 has a beard. He is tall. He is old. He is tall. He is old.",
+     "Man3 has a beard. He is tall. He is old."),
+])
+def test_looks_keep_only_what_lasts(said, kept):
+    assert ml.lasting_looks(said, "Man3") == kept
+
+
+def test_main_caption_is_the_place_without_its_characters():
+    """The scene paragraph used to describe the people a third time (2026-12-28)."""
+    with_cast = ml.summary_prompt(characters=["Woman1"])
+    assert "stepped out of the picture" in with_cast
+    assert "only the colours of the place itself" in with_cast
+    assert "colours of the place" not in ml.summary_prompt({"color"}, characters=["Woman1"])
+    assert "stepped out" not in ml.summary_prompt()     # nobody boxed: nothing to leave out
 
 
 def test_every_character_described_in_main_caption_left_to_right():

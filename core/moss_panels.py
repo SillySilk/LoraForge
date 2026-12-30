@@ -167,7 +167,7 @@ def panel_caption_prompt(kind: str, n: int, where: str, cast_names, changing,
                f', "setting": a short phrase for where this {one} is set, such as "a warehouse"')
     return (f'This is {label} {n} ({where}) of a larger {page}. In one to three sentences, say '
             f'who is in this {one} and what each of them is doing: their pose, action and '
-            f'expression, and anything they hold. Do not describe their hair, skin, eyes, face, '
+            f'facial expression, what or whom they are looking at, and anything they hold. Do not describe their hair, skin, eyes, face, '
             f'build or age; their description is added after your sentences.{who}' + FRANK + _box_rules(omit)
             + ' Reply with JSON only: {"caption": the sentences' + setting + '}. ' + dress)
 
@@ -186,7 +186,7 @@ def parse_panel_caption(text: str) -> dict:
 
 import re
 
-from core.moss_cast import known_line, known_tag, outfit_prompt, picks_for
+from core.moss_cast import bracketed, known_line, known_tag, outfit_prompt, picks_for
 from core.moss_layout import (BOX_TOKENS, FIND_TOKENS, SUMMARY_TOKENS, _crop, _inside_share,
                               _read_text, _rules, _text_caption, build_draft, canvas_size,
                               _place_colours, character_looks_prompt, drop_quoting, lasting_looks, merge_text,
@@ -378,7 +378,7 @@ def make_panel_layout(image, ask, kind: str, omit=frozenset(), log=print, pick=N
         crop = _crop(image, box, width, height, margin=0.02)
         reply = parse_panel_caption(ask(crop, panel_caption_prompt(
             kind, n, phrase, names, changing, said), BOX_TOKENS))
-        caption = drop_quoting(reply["caption"], words)
+        caption = bracketed(drop_quoting(reply["caption"], words), names)
         if not caption:
             log(f"[Layout] no caption for {label} {n}.")
         settings.append((n, reply["setting"]))

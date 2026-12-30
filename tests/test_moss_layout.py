@@ -141,6 +141,11 @@ class _FakeAsk:
             return '{"caption": "A cosy watercolor kitchen.", "meta": ["watercolor"], "canvas": "single"}'
         if prompt.startswith("Here is "):
             return "Tall, in a green apron."
+        if prompt.startswith("Look only at the face"):
+            return '{"seen": "front", "brows": "Raised", "mouth": "wide grin", "feeling": ""}'
+        if prompt.startswith("Work out where"):
+            return ('{"gaze": [{"name": "left", "looking_at": "right"}, '
+                    '{"name": "right", "looking_at": "the viewer"}]}')
         return "A close look at this part of the picture."
 
 
@@ -250,6 +255,62 @@ def test_scene_keeps_only_the_place(said, kept):
     assert ml.place_only(said) == said      # nobody boxed: left as it is
 
 
+@pytest.mark.parametrize("said, kept", [
+    ("Jack stands to the right of Chrissy, who has a gray sweater and crossed legs.",
+     "Jack stands to the right of Chrissy."),
+    ("Jack rests a hand on Chrissy, who is wearing a hat, a scarf, and boots, while he leans on the chair.",
+     "Jack rests a hand on Chrissy, while he leans on the chair."),
+    ("Jack points at Chrissy in a gray sweater. Chrissy is sitting with her legs crossed. He leans in.",
+     "Jack points at Chrissy. He leans in."),
+    ("Jack reaches for Chrissy, whose sweater is gray.", "Jack reaches for Chrissy."),
+    ("Jack looks at Chrissy with a hand on his hip.", "Jack looks at Chrissy with a hand on his hip."),
+    ("Jack bends over Chrissy in a hurry.", "Jack bends over Chrissy in a hurry."),
+    ("Jack, who is kneeling, holds a cup.", "Jack, who is kneeling, holds a cup."),
+    ("Jack waves at (MM), who wears red.", "Jack waves at (MM)."),
+])
+def test_others_in_a_box_are_named_not_described(said, kept):
+    assert ml.only_named(said, ["Chrissy", "(MM)"]) == kept
+
+
+@pytest.mark.parametrize("reply, line", [
+    ('{"seen": "front", "feeling": "Shock", "brows": "raised", "eyes": "Wide open.", "mouth": "lips parted"}',
+     "Expression: shock, brows raised, eyes wide open, lips parted."),
+    ('{"seen": "side", "feeling": "joyful or smug", "mouth": "open in a wide, toothy grin"}',
+     "Expression: joyful, mouth open in a wide, toothy grin."),
+    ('{"seen": "front", "feeling": "calm", "eyes": "not visible", "mouth": ""}', ""),  # nothing seen
+    ('{"seen": "hidden", "feeling": "focused", "brows": "raised"}', ""),               # a turned back
+    ("no idea", ""),
+])
+def test_face_line(reply, line):
+    assert ml.face_line(reply) == line
+
+
+@pytest.mark.parametrize("at, line", [
+    ("Chrissy", "Looking at Chrissy."),
+    ("Chrissy, who wears gray", "Looking at Chrissy."),
+    ("looking down at the cup", "Looking down at the cup."),
+    ("off to the left", "Looking off to the left."),
+    ("another character", None), ("a direction", None), ("Jack", None), ("", None),
+])
+def test_gaze_lines(at, line):
+    reply = json.dumps({"gaze": [{"name": "Jack", "looking_at": at}, {"name": "Nobody", "looking_at": "x"}]})
+    assert ml.gaze_lines(reply, ["Jack", "Chrissy"]) == ({"Jack": line} if line else {})
+
+
+def test_gaze_reply_unusable():
+    assert ml.gaze_lines("no idea", ["Jack"]) == {}
+
+
+def test_each_character_box_has_expression_and_gaze():
+    ask = _FakeAsk(_TWO_CHARS_AND_TEXT)
+    d = ml.make_layout(_image(), ask)
+    left, right = (i["caption"] for i in d["items"] if i["label"] == "character")
+    assert "Expression: brows raised, wide grin. Looking at right. " in left
+    assert "Expression: brows raised, wide grin. Looking at the viewer. " in right
+    assert all("Expression" not in i["caption"] for i in d["items"] if i["label"] == "text")
+    assert "Expression" not in d["summary"]["caption"]
+
+
 def test_main_caption_is_the_place_without_its_characters():
     """The scene paragraph used to describe the people a third time (2026-12-28)."""
     with_cast = ml.summary_prompt(characters=["Woman1"])
@@ -274,7 +335,7 @@ def test_small_crops_enlarged_for_the_model():
     ask = _FakeAsk(_TWO_CHARS_AND_TEXT)
     ml.make_layout(_image(), ask)
     crops = [sz for p, sz in zip(ask.prompts, ask.sizes)
-             if not p.startswith(("Find every", "Describe this whole picture"))]
+             if not p.startswith(("Find every", "Describe this whole picture", "Work out where"))]
     assert crops and all(min(sz) >= ml.CROP_MIN_SIDE for sz in crops)
     from PIL import Image
     big = Image.new("RGB", (900, 1200))
@@ -531,7 +592,7 @@ def test_adult_content_asked_for_plainly():
     summary = _summary_prompt(ask)
     assert ml.FRANK in summary
     assert all("how undressed they are" in p and ml.FRANK in p for p in _looks_prompts(ask))
-    boxes = [p for p in _box_prompts(ask)]
+    boxes = [p for p in _box_prompts(ask) if not p.startswith(("Look only at the face", "Work out where"))]
     assert all(ml.FRANK in p for p in boxes)
     woman = next(p for p in boxes if '"Woman1"' in p)
     assert "The others in the picture are Man1" in woman

@@ -9,6 +9,7 @@ and their main-caption line is their saved description, as the extension writes 
 `pick(found) -> {n: {"abbr", "name", "description"}}` is the callback a layout calls with
 found_list(...); it returns only the picked characters, keyed by their number.
 """
+import re
 
 
 def found_list(names_boxes) -> list:
@@ -19,6 +20,15 @@ def found_list(names_boxes) -> list:
 def known_tag(p: dict) -> str:
     """"(MM)", or the plain name for someone without initials (a training set's people)."""
     return f"({p['abbr']})" if p["abbr"] else p["name"]
+
+
+def bracketed(text: str, names) -> str:
+    """The text with initials in brackets wherever the model left them off: "WS" -> "(WS)"
+    for someone who goes by "(WS)" (maintainer decision 2026-12-29)."""
+    for tag in names:
+        if tag.startswith("(") and tag.endswith(")"):
+            text = re.sub(rf"(?<![\w(]){re.escape(tag[1:-1])}(?![\w)])", lambda m: tag, text)
+    return text
 
 
 def known_line(p: dict, outfit: str = "") -> str:

@@ -12,7 +12,7 @@ import re
 from collections import Counter
 from functools import partial
 
-from core.moss_cast import known_line, known_tag, outfit_prompt, picks_for
+from core.moss_cast import bracketed, known_line, known_tag, outfit_prompt, picks_for
 
 MIN_SIDE = 1280   # the canvas's shorter side, in pixels (maintainer decision 2026-12-14)
 MIN_BOX_PX = 24          # a box narrower or shorter than this on the canvas is dropped
@@ -166,15 +166,135 @@ FRANK = (" Describe nudity, anatomy and sexual acts plainly and accurately, in d
 
 
 def character_box_prompt(name: str, omit=frozenset(), others=()) -> str:
-    with_whom = ("" if not others else
-                 " The others in the picture are " + ", ".join(others) + "; when they are "
-                 "doing something with one of them, name who.")
     return (f'This is a close crop of one character ({name}) from a larger picture. In one '
             f'or two sentences starting with "{name}", say only what they are doing: their '
-            f'pose, action and expression, and anything they hold or carry. Do not describe '
+            f'pose and action, and anything they hold or carry. Leave out their expression and '
+            f'where they are looking; those are added separately. Do not describe '
             f'how they look or what they wear (no hair, skin, eyes, face, build, age or '
             f'clothing) and do not describe the setting; the main caption covers those.'
-            + _NO_PLACE.format("the character") + with_whom + FRANK + _box_rules(omit))
+            + _NO_PLACE.format("the character") + _with_whom(name, others) + FRANK + _box_rules(omit))
+
+
+# Another character may be named in someone's box (who they touch, face or look at) but
+# never described there: two sets of looks in one box get mixed up (maintainer decision
+# 2026-12-29).
+def _with_whom(name: str, others) -> str:
+    if not others:
+        return ""
+    return (" The others in the picture are " + ", ".join(others) + f". When {name} touches, "
+            f"faces, looks at or is next to one of them, say so with that one's name and nothing "
+            f"more: no words for how anyone but {name} looks, what they wear or what they are "
+            f"doing, because each of them is described separately.")
+
+
+_GARMENT = (r"(?:sweater|shirt|t-shirt|blouse|top|jacket|coat|hoodie|cardigan|vest|suit|dress|gown|robe|"
+            r"skirt|jeans|trousers|pants|shorts|uniform|apron|outfit|costume|armou?r|cloak|cape|hat|cap|"
+            r"scarf|swimsuit|bikini|lingerie|stockings|boots|shoes|glasses)s?")
+
+
+def only_named(text: str, others) -> str:
+    """A character's box text with the others in it named but not described. The prompt asks
+    for this too, but the model still adds "Woman2, who is wearing..." (2026-12-29). What
+    follows their name goes, up to where the sentence comes back to this character."""
+    if not others:
+        return text
+    who = r"(?<!\w)(?:" + "|".join(map(re.escape, sorted(others, key=len, reverse=True))) + r")(?!\w)"
+    about = re.compile(r"(" + who + r")(?:,?\s+(?:who|whose|whom|wearing|dressed|clad)\b|"
+                       r",?\s+in\s+(?:an?|the|his|her|their|its)\s+(?=[^,.;]*\b" + _GARMENT + r"\b))"
+                       r"[^.;!?]*?(?=,\s*(?:while|as|and\s+(?:he|she|they)\b)|[.;!?]|$)", re.I)
+    theirs = re.compile(r"(?:Another (?:person|character), )?" + who
+                        + r"(?:'s?\b|,?\s+(?:is|are|has|wears|stands|sits|lies|kneels|holds|looks)\b)", re.I)
+    kept = []
+    for n, s in enumerate(re.split(r"(?<=[.!?])\s+", text.strip())):
+        if n and theirs.match(s):       # a sentence about someone else altogether
+            continue
+        kept.append(about.sub(r"\1", s))
+    return " ".join(kept)
+
+
+# The face gets a question of its own, feature by feature: asked along with the action, the
+# model gives it one word (maintainer decision 2026-12-29).
+def character_face_prompt(name: str, omit=frozenset()) -> str:
+    return (f'Look only at the face of {name} in this crop from a larger picture. Reply with JSON '
+            f'only: {{"seen": "front", "side" or "hidden" (hidden when they are turned so far away '
+            f'that the eyes and mouth do not show, or the face is covered or cut off), "brows": how they are set, "eyes": how '
+            f'open they are, "mouth": what it is doing, "feeling": the one feeling these add up '
+            f'to}}. Each value is a few words. Use "" for anything you cannot actually see; never '
+            f'guess. Do not mention hair, skin, eye shape or colour, build, age, clothing or where '
+            f'they are looking.' + _box_rules(omit))
+
+
+# Where everyone looks is asked about the whole picture: a close crop cuts off whoever they
+# are looking at, and the model then says "the viewer" (2026-12-29).
+def gaze_prompt(who: list, omit=frozenset()) -> str:
+    """`who`: [(name, where they are in the picture)]."""
+    return ('Work out where each of these characters is looking: '
+            + "; ".join(f"{name} ({where.rstrip('.').lower()})" for name, where in who)
+            + '.\nFor each one, first see which way the head is turned and which way the pupils '
+            'point, then follow that line across the picture to what it reaches. Someone busy with '
+            'something, such as writing or cooking, is usually looking at that, even when '
+            'another character is near. Say "the viewer" '
+            'only when both the face and the pupils point straight out of the picture.\n'
+            'Reply with JSON only: {"gaze": [{"name": ..., "head": which way it is turned, '
+            '"pupils": which way they point, "looking_at": the name of another character from '
+            'the list, or a few plain words for a thing, "the viewer", or a direction such as '
+            '"down" or "off to the left"}]}. Use "" for "looking_at" when their eyes are closed or you cannot tell. Use only '
+            'a name for a character, never a description.' + _box_rules(omit))
+
+
+_UNSEEN = re.compile(r"(?:none|n/?a|null|unknown|unclear|hidden|not visible|(?:the |their )?face (?:is )?"
+                     r"(?:hidden|not visible|turned away))\b.*", re.I)
+_VAGUE = re.compile(r"(?:at )?(?:an?|the|some|another|one)?\s*(?:other )?(?:character|person|direction|"
+                    r"someone|something|thing)s?", re.I)
+
+
+def _short(value) -> str:
+    s = re.sub(r"\s+", " ", value if isinstance(value, str) else "").strip().rstrip(".")
+    return "" if _UNSEEN.fullmatch(s) else s
+
+
+def face_line(reply: str) -> str:
+    """"Expression: ..." from a face reply; "" when the face can't be seen."""
+    try:
+        data = extract_json(reply)
+    except LayoutError:
+        return ""
+    if not isinstance(data, dict) or "hidden" in str(data.get("seen")).lower():
+        return ""
+    seen = []
+    for key, own in (("brows", "brows?|eyebrows?"), ("eyes", "eyes?|eyelids?"),
+                     ("mouth", "mouth|lips|jaw|teeth|smile|grin|frown")):
+        said = _short(data.get(key)).lower()
+        if said:       # "raised" -> "brows raised"; "a wide grin" already says which
+            seen.append(said if re.search(rf"\b(?:{own})\b", said.split(",")[0]) else f"{key} {said}")
+    if not seen:       # a feeling with no features behind it is a guess
+        return ""
+    feeling = re.split(r"\s+or\s+|,\s*", _short(data.get("feeling")).lower())[0]
+    return "Expression: " + ", ".join(([feeling] if feeling else []) + seen) + "."
+
+
+def gaze_lines(reply: str, names: list) -> dict:
+    """name -> "Looking at ..." for the characters whose gaze the reply could tell."""
+    try:
+        data = extract_json(reply)
+    except LayoutError:
+        return {}
+    entries = data.get("gaze") if isinstance(data, dict) else data
+    out = {}
+    for e in entries if isinstance(entries, list) else []:
+        name = next((n for n in names if isinstance(e, dict)
+                     and n.strip("()").lower() == str(e.get("name")).strip(" ()").lower()), None)
+        if name is None:
+            continue
+        at = only_named(bracketed(_short(e.get("looking_at")), names), [n for n in names if n != name])
+        at = re.sub(r"^(?:looking|gazing|staring)\s+", "", at, flags=re.I)
+        if not at or _VAGUE.fullmatch(at) or re.fullmatch(r"(?:at )?" + re.escape(name), at, re.I):
+            continue
+        if at in names or not re.match(r"(?:at|to|toward|towards|up|upward|upwards|down|downward|downwards|away|off|out|"
+                        r"into|over|straight|ahead|forward|directly|sideways|left|right|back)\b", at, re.I):
+            at = "at " + at
+        out[name] = f"Looking {at}."
+    return out
 
 
 # The looks are repeated wherever the character is, so anything of the moment in them
@@ -1088,29 +1208,41 @@ def make_layout(image, ask, omit=frozenset(), log=print, think_find=False, pick=
             asks.append(partial(_text_caption, ask, image, box, width, height, entry["text"],
                                 omit, log))
         else:
-            others = [n for k, n in names.items() if k != id(eb)]
+            others = [n for n in cast if n != name]
             asks.append(partial(ask, crop, box_prompt(entry["label"], name or entry["name"],
                                                       said, others), BOX_TOKENS))
         if name:
+            asks.append(partial(ask, crop, character_face_prompt(name, said), BOX_TOKENS))
             asks.append(partial(ask, crop, outfit_prompt(name) if id(eb) in known else
                                 character_looks_prompt(name, said), BOX_TOKENS))
     whole = lambda who: ask(image, summary_prompt(said, folded, who), SUMMARY_TOKENS)
     asks.append(partial(whole, cast))
+    if cast:
+        asks.append(partial(ask, image, gaze_prompt(
+            [(names[id(eb)], placement(eb[1], width, height)) for eb in boxed if id(eb) in names],
+            said), SUMMARY_TOKENS))
     log("[Layout] boxes found; writing about each one…")
-    replies = iter(all_at_once(asks, at_once))
+    answers = all_at_once(asks, at_once)
+    gaze = gaze_lines(answers.pop(), cast) if cast else {}
+    replies = iter(answers)
 
     items, captioned, cast_looks = [], [], []
     for eb in boxed:
         (entry, box), name = eb, names.get(id(eb))
         caption = next(replies)
+        face = face_line(next(replies)) if name else ""
+        if name in gaze and "eyes closed" not in face:
+            face = f"{face} {gaze[name]}".strip()
         looks = lasting_looks(drop_quoting(clean_caption(next(replies)), words), name) if name else ""
         if entry["label"] != "text":
-            caption = drop_quoting(clean_caption(caption), words)
+            caption = bracketed(drop_quoting(clean_caption(caption), words), cast)
         if not caption:
             log(f"[Layout] no caption for {entry['name']}; box left out.")
             continue
         if name:
-            caption = with_name(caption, name)
+            caption = with_name(only_named(caption, [n for n in cast if n != name]), name)
+            if face:
+                caption += ("" if caption[-1] in ".!?" else ".") + " " + face
             captioned.append(name)
             if id(eb) in known:
                 cast_looks.append(known_line(known[id(eb)], looks))

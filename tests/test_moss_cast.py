@@ -47,6 +47,29 @@ def test_single_pick_uses_tag_and_saved_description():
     assert not any(p.startswith("Here is (MM)") for p in ask.prompts)
 
 
+def test_initials_always_bracketed():
+    names = ["(WS)", "(MM)", "Man1"]
+    assert mc.bracketed("WS hugs MM's arm; (WS) grins. Man1 reads NEWS.", names) == (
+        "(WS) hugs (MM)'s arm; (WS) grins. Man1 reads NEWS.")
+
+
+class _BareInitials(_OutfitAsk):
+    def __call__(self, image, prompt, max_tokens):
+        reply = super().__call__(image, prompt, max_tokens)
+        if prompt.startswith("This is a close crop of one character (Man1)"):
+            return "Man1 leans on MM, who is wearing a red coat."
+        if prompt.startswith("Work out where"):
+            return '{"gaze": [{"name": "MM", "looking_at": "Man1"}, {"name": "Man1", "looking_at": "MM"}]}'
+        return reply
+
+
+def test_boxes_mention_others_by_bracketed_initials_only():
+    d = ml.make_layout(_image(), _BareInitials(TWO), log=lambda m: None, pick=lambda found: {1: MANDY})
+    mandy, man = (i["caption"] for i in d["items"])
+    assert "Looking at Man1." in mandy
+    assert man.startswith("Man1 leans on (MM). Expression: ") and "Looking at (MM)." in man
+
+
 def test_partial_picks():
     ask = _OutfitAsk(TWO)
     d = ml.make_layout(_image(), ask, log=lambda m: None, pick=lambda found: {1: MANDY})
